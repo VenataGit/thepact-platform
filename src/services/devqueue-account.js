@@ -13,6 +13,11 @@ const { getServiceAuth } = require('./basecamp-token');
 
 // person id-та на двата бот акаунта — за isBotCreator (имейлите на другите често идват маскирани).
 const botPersonIds = new Set();
+// Записаното person_id е от входа (Launchpad), а в коментарите Basecamp показва ДРУГО id за същия
+// човек (30.11.2026: ThePactBot 28888479 ↔ 53617386) → седмичният анализ се прие за отговор на Венци.
+// Затова: истинското id от /my/profile.json (веднъж на процес) + имейлът като резерва.
+const botEmails = new Set();
+let profileIdLearned = false;
 
 let tableReady = false;
 async function ensureTable() {
@@ -36,6 +41,7 @@ async function getDevQueueOnlyAuth() {
   const row = await queryOne('SELECT * FROM basecamp_devqueue_account WHERE id = 1');
   if (!row) return null;
   if (row.person_id) botPersonIds.add(Number(row.person_id));
+  if (row.person_email) botEmails.add(String(row.person_email).toLowerCase());
   let token = decryptToken(row.access_token);
   const exp = row.expires_at ? new Date(row.expires_at).getTime() : 0;
   if (exp && exp < Date.now() + 60_000 && row.refresh_token) {
@@ -47,7 +53,14 @@ async function getDevQueueOnlyAuth() {
         [encryptToken(token), expiresAt]);
     } catch { /* остава старият токен */ }
   }
-  return { token, account: config.BASECAMP_ACCOUNT_ID || row.account_id, devqueue: true };
+  const account = config.BASECAMP_ACCOUNT_ID || row.account_id;
+  if (!profileIdLearned) {
+    try {
+      const me = (await bc.authedGet(`${bc.API_BASE}/${account}/my/profile.json`, token)).json;
+      if (me && me.id) { botPersonIds.add(Number(me.id)); profileIdLearned = true; }
+    } catch (e) { console.warn('[devqueue-account] profile id:', e.message); }
+  }
+  return { token, account, devqueue: true };
 }
 
 // За личния проект: venata, ако е свързан, иначе ThePactAlerts.
@@ -60,7 +73,7 @@ async function getDevQueueAuth() {
 // Коментар/ред от някой от двата бот акаунта (не от човек) — за да не се будим от собствения отговор.
 function isBotCreator(creator) {
   const email = String(creator?.email_address || '').toLowerCase();
-  if (email && email === config.BASECAMP_SERVICE_EMAIL) return true;
+  if (email && (email === config.BASECAMP_SERVICE_EMAIL || botEmails.has(email))) return true;
   return botPersonIds.has(Number(creator?.id));
 }
 
