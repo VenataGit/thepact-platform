@@ -231,11 +231,12 @@ async function runPreprodAlerts({ dryRun = false, lookback = 50 } = {}) {
       [[...byCard.keys()]]
     ).catch(() => []);
     const snapById = new Map(snaps.map((s) => [String(s.card_id), s]));
-    const items = [...byCard.values()].map((e) => {
+    // Подредени по реда на засичане — курсорът върви след всяко пратено съобщение.
+    const items = [...byCard.values()].sort((a, b) => Number(a.id) - Number(b.id)).map((e) => {
       const s = snapById.get(String(e.card_id)) || {};
       const title = s.title || e.card_title;
       return {
-        title, url: s.app_url || e.app_url, column: s.column_title || e.column_title,
+        eventId: Number(e.id), title, url: s.app_url || e.app_url, column: s.column_title || e.column_title,
         moved_from: e.event_type === 'board_moved' ? e.from_board : '',
         due_on: s.due_on || e.card_due_on, ...detailsOf(title, s.content, asArr(s.steps)),
       };
@@ -246,15 +247,22 @@ async function runPreprodAlerts({ dryRun = false, lookback = 50 } = {}) {
     const people = personIds.length
       ? await query('SELECT person_id, name, attachable_sgid FROM bc_people WHERE person_id::text = ANY($1::text[])', [personIds]).catch(() => [])
       : [];
-    const msg = buildMessage(items, people);
-    if (dryRun) return { dryRun: true, entries: items.length, msg };
+    // Всяка задача = отделно съобщение, никога не се обединяват (Венци, 02.12.2026:
+    // „ако излязат 3 задачи по едно и също време — 3 отделни съобщения").
+    if (dryRun) return { dryRun: true, entries: items.length, msgs: items.map((i) => buildMessage([i], people)) };
 
     const auth = await getServiceAuth();
-    await bc.createMessage(auth.token, auth.account, ids.project, ids.board, {
-      ...msg, subscriptions: personIds.map(Number).filter(Number.isFinite),
-    });
-    await saveSetting('preprod_alerts_last_id', top); // чак след успешно пращане
-    return { entries: items.length, sent: true };
+    let sent = 0;
+    for (const item of items) {
+      await bc.createMessage(auth.token, auth.account, ids.project, ids.board, {
+        ...buildMessage([item], people), subscriptions: personIds.map(Number).filter(Number.isFinite),
+      });
+      sent++;
+      // чак след успешно пращане; при грешка по-нататък пратените не се повтарят
+      await saveSetting('preprod_alerts_last_id', item.eventId);
+    }
+    await saveSetting('preprod_alerts_last_id', top);
+    return { entries: items.length, sent };
   } finally {
     running = false;
   }

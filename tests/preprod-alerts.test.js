@@ -6,8 +6,11 @@ const mockDb = {
   execute: jest.fn().mockResolvedValue(undefined)
 };
 jest.mock('../src/db/pool', () => mockDb);
+const mockCreate = jest.fn().mockResolvedValue({ id: 1 });
+jest.mock('../src/services/basecamp', () => ({ ...jest.requireActual('../src/services/basecamp'), createMessage: (...a) => mockCreate(...a) }));
+jest.mock('../src/services/basecamp-token', () => ({ getServiceAuth: async () => ({ token: 't', account: 1 }) }));
 
-const { detailsOf, isEntry, buildMessage } = require('../src/services/preprod-alerts');
+const { detailsOf, isEntry, buildMessage, runPreprodAlerts } = require('../src/services/preprod-alerts');
 
 describe('detailsOf', () => {
   const PLAN = '<p>Дата за публикуване на първо видео: 09.01.2027 г.<br><br>Дати за публикуване на видеа:<br>09.01.2027 г.<br>12.01.2027 г.<br>15.01.2027 г.<br><br>Допълнителна информация от акаунт – ХХХ</p>' +
@@ -70,5 +73,32 @@ describe('buildMessage', () => {
     const m = buildMessage([{ title: 'A', url: '', count: 1, videos: [] }, { title: 'B', url: '', count: null, videos: [] }], zahari);
     expect(m.subject).toBe('🎬 Нови задачи за снимки (2) — 1 видео');
     expect(m.content).toContain('броят видеа не е посочен');
+  });
+});
+
+describe('runPreprodAlerts', () => {
+  it('3 задачи едновременно → 3 отделни съобщения, курсорът върви след всяко', async () => {
+    const now = new Date().toISOString();
+    const ev = (id, card) => ({ id, card_id: card, project_id: 39396506, event_type: 'card_created', board_title: 'Pre-Production',
+      card_title: 'Карта ' + card, app_url: 'https://3.basecamp.com/1/' + card, column_title: 'Измисляне', occurred_at: now });
+    mockDb.queryOne.mockImplementation(async (sql, params) => {
+      if (/MAX\(id\)/.test(sql)) return { id: 13 };
+      if (params && params[0] === 'preprod_alerts_last_id') return { value: '10' };
+      return null;
+    });
+    mockDb.query.mockImplementation(async (sql) => {
+      if (/FROM bc_stage_events/.test(sql)) return [ev(11, 1), ev(12, 2), ev(13, 3)];
+      if (/FROM bc_people/.test(sql)) return [{ person_id: '46185342', name: 'Zahari', attachable_sgid: 'S' }];
+      return [];
+    });
+    mockDb.execute.mockClear();
+    const r = await runPreprodAlerts();
+    expect(r).toEqual({ entries: 3, sent: 3 });
+    expect(mockCreate).toHaveBeenCalledTimes(3);
+    expect(mockCreate.mock.calls.map((c) => c[4].subject)).toEqual([
+      '🎬 Нова задача за снимки: Карта 1', '🎬 Нова задача за снимки: Карта 2', '🎬 Нова задача за снимки: Карта 3']);
+    expect(mockCreate.mock.calls[0][4].subscriptions).toEqual([46185342]);
+    const cursors = mockDb.execute.mock.calls.filter((c) => c[1][0] === 'preprod_alerts_last_id').map((c) => c[1][1]);
+    expect(cursors).toEqual(['11', '12', '13', '13']);
   });
 });
