@@ -160,6 +160,8 @@ async function loadConfig() {
   return {
     deptMap: cfg.deptMap && typeof cfg.deptMap === 'object' ? cfg.deptMap : {},
     hidden: Array.isArray(cfg.hidden) ? cfg.hidden.map(Number).filter(Boolean) : [],
+    // Месечна цел по човек: { userId: брой задачи на месец } (Венци, 02.12.2026)
+    targets: cfg.targets && typeof cfg.targets === 'object' ? cfg.targets : {},
   };
 }
 
@@ -167,7 +169,7 @@ async function saveConfig(cfg) {
   await execute(
     `INSERT INTO settings (key, value, updated_at) VALUES ($1, $2, NOW())
      ON CONFLICT (key) DO UPDATE SET value = $2, updated_at = NOW()`,
-    [CONFIG_KEY, JSON.stringify({ deptMap: cfg.deptMap, hidden: cfg.hidden })]
+    [CONFIG_KEY, JSON.stringify({ deptMap: cfg.deptMap, hidden: cfg.hidden, targets: cfg.targets })]
   );
 }
 
@@ -346,8 +348,26 @@ router.get('/report', requireAuth, async (req, res) => {
       return Object.assign({ user_id: r.user_id, task: root(i), title: r.title, url: r.url, occurred_at: r.occurred_at, others }, me);
     });
 
+    // Месечна цел (Венци, 02.12.2026): колко задачи трябва да прави всеки на месец и
+    // колко % е изпълнил. Броят се отметките му от 1-во число на месеца на „до“ до
+    // „до“ включително — независимо от избрания период (целта е месечна).
+    const monthFrom = to.slice(0, 7) + '-01';
+    const targetIds = Object.keys(cfg.targets).map(Number)
+      .filter((id) => cfg.targets[id] > 0 && !hidden.has(id) && (!onlyUser || id === onlyUser));
+    const monthCounts = targetIds.length ? await query(
+      `SELECT user_id, COUNT(*)::int AS n FROM task_completions
+        WHERE user_id = ANY($1::int[]) AND occurred_at >= $2::date AND occurred_at < $3::date + interval '1 day'
+        GROUP BY user_id`,
+      [targetIds, monthFrom, to]
+    ) : [];
+    const doneOf = new Map(monthCounts.map((c) => [c.user_id, c.n]));
+    const goals = targetIds.map((id) => ({
+      user_id: id, name: person(id).name, department: person(id).department, target: Number(cfg.targets[id]), done: doneOf.get(id) || 0,
+    })).sort((a, b) => b.done / b.target - a.done / a.target);
+
     res.json({
       from, to, mine: !seeAll,
+      month: { from: monthFrom, to, goals },
       departments: DEPARTMENTS,
       byUser: [...byUser.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'bg')),
       items: outItems,
@@ -380,6 +400,7 @@ router.get('/settings', requireAuth, requireAdmin, async (req, res) => {
         department: deptOfPosition(cfg, p.position_id, p.position_name),
         has_bc_person: !!p.bc_person_id,
         hidden: cfg.hidden.includes(p.user_id),
+        target: Number(cfg.targets[p.user_id]) || 0,
         total: countOf.get(p.user_id) || 0,
       }))
       .sort((a, b) => (b.active - a.active) || a.name.localeCompare(b.name, 'bg'));
@@ -436,6 +457,16 @@ router.put('/settings/people/:userId', requireAuth, requireAdmin, async (req, re
       } else {
         await execute('UPDATE users SET position_id = $1, updated_at = NOW() WHERE id = $2', [posId, userId]);
       }
+    }
+
+    if (Object.prototype.hasOwnProperty.call(body, 'target')) {
+      const n = parseInt(body.target, 10);
+      if (body.target !== null && body.target !== '' && (!Number.isFinite(n) || n < 0 || n > 10000)) {
+        return res.status(400).json({ error: 'Целта трябва да е число от 0 до 10000.' });
+      }
+      const cfg = await loadConfig();
+      if (n > 0) cfg.targets[userId] = n; else delete cfg.targets[userId]; // 0/празно = без цел
+      await saveConfig(cfg);
     }
 
     if (Object.prototype.hasOwnProperty.call(body, 'hidden')) {

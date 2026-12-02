@@ -81,6 +81,7 @@ async function renderTaskCompletionsReport(el) {
       </p>
       <div class="tr-presets" id="tcDeptFilter" style="margin-bottom:12px"></div>
       <div class="tr-tiles" id="tcTiles"></div>
+      <div class="tr-box" id="tcGoalsBox" style="display:none"><h3 id="tcGoalsTitle">🎯 Месечна цел</h3><div id="tcGoals"></div></div>
       <div class="tr-box"${mine ? ' style="display:none"' : ''}><h3>Класация по човек</h3><div id="tcByUser"></div></div>
       <div class="tr-box"><h3 id="tcItemsTitle">Готови задачи</h3><div id="tcItems"></div></div>
     </div>
@@ -118,6 +119,7 @@ async function tcLoad() {
 function tcRenderAll() {
   tcRenderDeptFilter();
   tcRenderTiles();
+  tcRenderGoals();
   tcRenderByUser();
   tcRenderItems();
 }
@@ -160,7 +162,9 @@ function tcRenderTiles() {
   const people = new Set(items.map((it) => it.user_id)).size;
   const team = items.filter((it) => (it.others || []).length).length;
   host.innerHTML = (data.mine
-    ? [['Мои готови задачи за периода', tasks], ['от тях с колега от отдела', team]]
+    ? [['Мои готови задачи за периода', tasks], ['от тях с колега от отдела', team]].concat(
+      ((g) => (g ? [['Моята цел за ' + tcMonthLabel(), g.target], ['Изпълнено за месеца (' + g.done + ' / ' + g.target + ')', tcPct(g) + '%']] : []))(
+        ((data.month && data.month.goals) || [])[0]))
     : [['Готови задачи за периода', tasks], ['Хора, отбелязали поне една', people], ['Застъпвания в отдела (2+ души по задача)', team]]
   ).map((x) => '<div class="tr-tile"><div class="tr-tile__num">' + x[1] + '</div><div class="tr-tile__label">' + x[0] + '</div></div>').join('');
 }
@@ -177,6 +181,44 @@ function tcFilterChips() {
   return html;
 }
 
+// ---------- 🎯 месечна цел (задава се от ⚙ Настройки, само пълен админ) ----------
+// Целта е месечна: броят се отметките от 1-во число на месеца на „до“ до „до“,
+// независимо от избрания период.
+
+function tcGoalOf(userId) {
+  const m = _tcState.data && _tcState.data.month;
+  return m ? (m.goals || []).find((g) => g.user_id === userId) : null;
+}
+
+function tcPct(g) {
+  return Math.round((g.done / g.target) * 100);
+}
+
+function tcMonthLabel() {
+  const m = _tcState.data && _tcState.data.month;
+  if (!m) return '';
+  const d = new Date(m.to + 'T12:00:00');
+  return d.toLocaleDateString('bg-BG', { month: 'long', year: 'numeric' }) + ' (до ' +
+    d.toLocaleDateString('bg-BG', { day: '2-digit', month: '2-digit' }) + ')';
+}
+
+function tcRenderGoals() {
+  const box = document.getElementById('tcGoalsBox');
+  const m = _tcState.data && _tcState.data.month;
+  const goals = ((m && m.goals) || []).filter(tcVisible);
+  if (!goals.length) { box.style.display = 'none'; return; }
+  box.style.display = '';
+  document.getElementById('tcGoalsTitle').textContent = '🎯 Месечна цел — ' + tcMonthLabel();
+  document.getElementById('tcGoals').innerHTML = '<table class="admin-table tr-table"><thead><tr><th>Човек</th><th>Направени / цел</th><th style="width:45%">Изпълнение</th></tr></thead><tbody>' +
+    goals.map((g) => {
+      const pct = tcPct(g);
+      return '<tr><td><b>' + esc(g.name) + '</b></td><td>' + g.done + ' / ' + g.target + '</td>' +
+        '<td><div style="display:flex;align-items:center;gap:8px"><div style="flex:1;height:8px;border-radius:4px;background:rgba(127,127,127,.25);overflow:hidden">' +
+        '<div style="height:100%;width:' + Math.min(pct, 100) + '%;background:' + (pct >= 100 ? '#2e9e5b' : '#3b82f6') + '"></div></div>' +
+        '<b>' + pct + '%</b></div></td></tr>';
+    }).join('') + '</tbody></table>';
+}
+
 // ---------- класация ----------
 
 function tcRenderByUser() {
@@ -184,11 +226,12 @@ function tcRenderByUser() {
   const rows = ((data && data.byUser) || []).filter(tcVisible);
   const host = document.getElementById('tcByUser');
   host.innerHTML = rows.length
-    ? '<table class="admin-table tr-table"><thead><tr><th>#</th><th>Човек</th><th>Позиция</th><th>Отдел</th><th>Готови задачи</th><th title="Колко от задачите е правил сам и колко заедно с колега от СЪЩИЯ отдел">сам / с колега</th></tr></thead><tbody>' +
+    ? '<table class="admin-table tr-table"><thead><tr><th>#</th><th>Човек</th><th>Позиция</th><th>Отдел</th><th>Готови задачи</th><th title="Колко от задачите е правил сам и колко заедно с колега от СЪЩИЯ отдел">сам / с колега</th><th title="Месечната цел от ⚙ Настройки — броят се задачите от 1-во число на месеца до датата „до“">Месечна цел</th></tr></thead><tbody>' +
       rows.map((u, i) => '<tr class="tc-user-row' + (_tcState.person === u.user_id ? ' cr-active' : '') + '" data-u="' + u.user_id + '">' +
         '<td>' + (i + 1) + '</td><td><b>' + esc(u.name) + '</b></td>' +
         '<td>' + esc(u.position) + '</td><td>' + esc(u.department) + '</td><td>' + u.count + '</td>' +
-        '<td class="tc-split">' + (u.count - u.team_count) + ' сам · <b>' + u.team_count + ' с колега</b></td></tr>').join('') +
+        '<td class="tc-split">' + (u.count - u.team_count) + ' сам · <b>' + u.team_count + ' с колега</b></td>' +
+        '<td>' + ((g) => (g ? g.done + ' / ' + g.target + ' · <b>' + tcPct(g) + '%</b>' : '<span class="tr-dim">—</span>'))(tcGoalOf(u.user_id)) + '</td></tr>').join('') +
       '</tbody></table>'
     : '<div class="tr-empty">Никой не е отбелязал задача като готова за периода.</div>';
   host.querySelectorAll('.tc-user-row').forEach((row) => row.addEventListener('click', () => {
@@ -290,10 +333,11 @@ async function tcOpenSettings() {
     '</tbody></table>' +
     '<h4>Хора</h4>' +
     '<p class="tr-dim">Позицията е същата като в Настройки → Екип и роли — смяната тук я сменя и там.</p>' +
-    '<table class="admin-table tr-table"><thead><tr><th>Човек</th><th>Позиция</th><th>Отдел</th><th>Отметки</th><th>В отчета</th></tr></thead><tbody>' +
+    '<table class="admin-table tr-table"><thead><tr><th>Човек</th><th>Позиция</th><th>Отдел</th><th>Отметки</th><th title="Колко задачи трябва да прави на месец (празно = без цел)">Цел / месец</th><th>В отчета</th></tr></thead><tbody>' +
     s.people.map((p) => '<tr' + (p.active ? '' : ' class="tc-inactive"') + '><td>' + esc(p.name) + (p.active ? '' : ' <span class="tr-dim">(неактивен)</span>') + '</td>' +
       '<td><select class="tc-sel" data-person="' + p.user_id + '">' + posOpts(p.position_id) + '</select></td>' +
       '<td class="tr-dim">' + esc(p.department) + '</td><td>' + p.total + '</td>' +
+      '<td><input type="number" min="0" max="10000" step="1" style="width:70px" data-target="' + p.user_id + '" value="' + (p.target || '') + '" placeholder="—"></td>' +
       '<td><input type="checkbox" data-show="' + p.user_id + '"' + (p.hidden ? '' : ' checked') + '></td></tr>').join('') +
     '</tbody></table>';
 
@@ -312,6 +356,8 @@ async function tcOpenSettings() {
     tcApi('PUT', '/api/task-completions/settings/positions/' + sel.dataset.pos, { department: sel.value }))));
   body.querySelectorAll('[data-person]').forEach((sel) => sel.addEventListener('change', () => saved(() =>
     tcApi('PUT', '/api/task-completions/settings/people/' + sel.dataset.person, { position_id: sel.value || null }))));
+  body.querySelectorAll('[data-target]').forEach((inp) => inp.addEventListener('change', () => saved(() =>
+    tcApi('PUT', '/api/task-completions/settings/people/' + inp.dataset.target, { target: inp.value === '' ? null : Number(inp.value) }))));
   body.querySelectorAll('[data-show]').forEach((cb) => cb.addEventListener('change', () => saved(() =>
     tcApi('PUT', '/api/task-completions/settings/people/' + cb.dataset.show, { hidden: !cb.checked }))));
 }
