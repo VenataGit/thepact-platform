@@ -7,21 +7,30 @@ const mockDb = {
 };
 jest.mock('../src/db/pool', () => mockDb);
 
-const { videosOf, isEntry, buildMessage } = require('../src/services/preprod-alerts');
+const { detailsOf, isEntry, buildMessage } = require('../src/services/preprod-alerts');
 
-describe('videosOf', () => {
-  it('карта на едно видео = 1', () => {
-    expect(videosOf('Fornetti КП-11 - Видео 2 - Знак', '')).toEqual({ count: 1, titles: [] });
+describe('detailsOf', () => {
+  const PLAN = '<p>Дата за публикуване на първо видео: 09.01.2027 г.<br><br>Дати за публикуване на видеа:<br>09.01.2027 г.<br>12.01.2027 г.<br>15.01.2027 г.<br><br>Допълнителна информация от акаунт – ХХХ</p>' +
+    '<p><mark>Видео 1 - Нишов парфюм</mark><br>/Участници - 1/<br>/Локация - PRIVÉ Ring Mall/<br>/Необходими ресурси - ХХХ/<br>Дата за публикуване: ХХХ<br><br>Описание:<br>Консултантът държи два флакона.</p>' +
+    '<p>Видео 2 - ХХХ<br>Дата за публикуване: 20.01.2027<br></p><p>Видео 3 - Трето</p>';
+  it('карта на едно видео = 1 + дата за заснемане от стъпката', () => {
+    const r = detailsOf('Fornetti КП-11 - Видео 2 - Знак', '<p>/Локация - Студио/<br>Описание:<br>Кратко.</p>',
+      [{ title: 'Pre-Production - Готов сценарий', due_on: '2026-12-01' }, { title: 'Production - Заснет материал', due_on: '2026-12-10' }]);
+    expect(r.count).toBe(1);
+    expect(r.shootBy).toBe('2026-12-10');
+    expect(r.info).toMatchObject({ location: 'Студио', description: 'Кратко.' });
   });
-  it('контент план = броят „Видео N" секции', () => {
-    const html = '<div>Клиент</div><div>Видео 1 - Първо</div><div>текст</div><div><strong>Видео 2 - Второ</strong></div><div>Видео 3 - Трето</div><div>Видео 4 - ХХХ</div>';
-    const r = videosOf('Privé КП-2', html);
-    expect(r.count).toBe(4);
-    expect(r.titles).toHaveLength(3);
-    expect(r.titles[1]).toBe('Видео 2 - Второ');
+  it('контент план: брой, първа дата, дата на всяко видео, локация', () => {
+    const r = detailsOf('Privé КП-2', PLAN, []);
+    expect(r.count).toBe(3);
+    expect(r.firstPublish).toBe('2027-01-09');
+    expect(r.videos.map((v) => v.publish)).toEqual(['2027-01-09', '2027-01-20', '2027-01-15']);
+    expect(r.videos[0]).toMatchObject({ title: 'Нишов парфюм', location: 'PRIVÉ Ring Mall', participants: '1', resources: null });
+    expect(r.videos[1].title).toBeNull(); // „ХХХ" не се изписва
+    expect(r.info.extra).toBeUndefined();
   });
-  it('без секции → не се знае', () => {
-    expect(videosOf('ReShape - Д-р Стоянов', '<div>нещо</div>').count).toBeNull();
+  it('без секции и без „Видео N" в заглавието → броят не се знае', () => {
+    expect(detailsOf('ReShape - Д-р Стоянов', '<div>нещо</div>', []).count).toBeNull();
   });
 });
 
@@ -40,15 +49,25 @@ describe('isEntry', () => {
 
 describe('buildMessage', () => {
   const zahari = [{ person_id: '46185342', name: 'Zahari Spasov', attachable_sgid: 'SGID' }];
-  it('една задача — тагва и казва броя', () => {
-    const m = buildMessage([{ title: 'Privé КП-2', url: 'https://3.basecamp.com/1/x', column: 'Измисляне', due_on: '2026-12-15', count: 3, titles: ['Видео 1 - А'] }], zahari);
-    expect(m.subject).toBe('🎬 Нова задача за снимки: Privé КП-2 — 3 видеа');
+  it('контент план — тагва, брой, първо видео, дати, линк', () => {
+    const m = buildMessage([{ title: 'Privé КП-2', url: 'https://3.basecamp.com/1/x', column: 'Измисляне', count: 2, firstPublish: '2027-01-09',
+      videos: [{ n: 1, title: 'А', publish: '2027-01-09', location: 'Мол' }, { n: 2, title: null, publish: null }], info: {} }], zahari);
+    expect(m.subject).toBe('🎬 Нова задача за снимки: Privé КП-2 — 2 видеа');
     expect(m.content).toContain('<bc-attachment sgid="SGID">');
-    expect(m.content).toContain('3 видеа');
-    expect(m.content).toContain('15.12.2026');
+    expect(m.content).toContain('Първото видео излиза на: <strong>09.01.2027</strong>');
+    expect(m.content).toContain('Видео 1 - А — публикуване 09.01.2027');
+    expect(m.content).toContain('📍 Мол');
+    expect(m.content).toContain('Видео 2 — публикуване без дата');
+    expect(m.content).toContain('🔗 Задачата: <a href="https://3.basecamp.com/1/x">');
+  });
+  it('едно видео — до кога да е заснето', () => {
+    const m = buildMessage([{ title: 'X КП-1 - Видео 1 - Y', url: '', count: 1, videos: [], shootBy: '2026-12-10', due_on: '2026-12-20', info: { participants: 'Венци' } }], zahari);
+    expect(m.content).toContain('Трябва да е заснето до: <strong>10.12.2026</strong>');
+    expect(m.content).toContain('Публикуване: <strong>20.12.2026</strong>');
+    expect(m.content).toContain('👥 Венци');
   });
   it('няколко задачи — общ брой', () => {
-    const m = buildMessage([{ title: 'A', url: '', count: 1, titles: [] }, { title: 'B', url: '', count: null, titles: [] }], zahari);
+    const m = buildMessage([{ title: 'A', url: '', count: 1, videos: [] }, { title: 'B', url: '', count: null, videos: [] }], zahari);
     expect(m.subject).toBe('🎬 Нови задачи за снимки (2) — 1 видео');
     expect(m.content).toContain('броят видеа не е посочен');
   });
