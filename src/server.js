@@ -65,6 +65,7 @@ const { initOvertimeDigest } = require('./services/overtime-digest');
 const { initSystemWatch } = require('./services/system-watch');
 const { initBlackCards } = require('./services/black-cards');
 const { initCommentReminders } = require('./services/comment-reminders');
+const { initPreprodAlerts } = require('./services/preprod-alerts');
 setTimeout(() => {
   initEmail();
   initDailyReport();
@@ -88,6 +89,7 @@ setTimeout(() => {
   initSystemWatch();
   initBlackCards();
   initCommentReminders();
+  initPreprodAlerts();
 }, 2000);
 
 // Auto-cleanup: permanently delete cards that have been in trash for 30+ days
