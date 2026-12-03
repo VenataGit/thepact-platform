@@ -50,8 +50,15 @@ function ensureSchema() {
 // удвояват; редове с „англ/EN/English/превод“ изобщо не се броят. Статичните постове
 // („Статичен пост N“) не са „Видео“ и не влизат. Неразписан шаблон („Видео 3 - ХХХ“)
 // не се брои. Карта на отделно видео („… КП-5 - Видео 2 - …“) → null (една задача).
+// Само карти „… КП-N“; „статични постове“ не са видеа, дори вътре да пише „Видео N“
+// (Fornetti - статични постове (декември) е точно така).
+function isPlanTitle(title) {
+  const t = String(title || '');
+  return /КП/i.test(t) && !/статич/i.test(t) && !/(^|[^\p{L}])(видео|video)\s*\d/iu.test(t);
+}
+
 function countPlanVideos(html, title) {
-  if (/(^|[^\p{L}])(видео|video)\s*\d/iu.test(String(title || ''))) return null;
+  if (!isPlanTitle(title)) return null;
   const text = String(html || '')
     .replace(/<br\s*\/?>/gi, '\n').replace(/<\/(div|p|li|h\d|blockquote)>/gi, '\n')
     .replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&');
@@ -68,7 +75,7 @@ function countPlanVideos(html, title) {
 
 // След отметката (на заден план — кликът не чака Basecamp): брои видеата в картата.
 function fillVideos(projectId, cardId, title) {
-  if (!projectId || /(^|[^\p{L}])(видео|video)\s*\d/iu.test(String(title || ''))) return;
+  if (!projectId || !isPlanTitle(title)) return;
   (async () => {
     const { getServiceAuth } = require('../services/basecamp-token');
     const bc = require('../services/basecamp');

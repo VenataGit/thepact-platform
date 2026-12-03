@@ -12,3 +12,8 @@ test('карта на отделно видео или статични пост
   expect(countPlanVideos('<div>Видео 1 - А</div>', 'Клиент КП-1 - Видео 1 - А')).toBeNull();
   expect(countPlanVideos('<div>Статичен Пост 1</div>', 'Клиент КП-1 - Статични Постове')).toBeNull();
 });
+
+test('само КП карти; статичните постове не се броят, дори да пише „Видео N“ вътре', () => {
+  expect(countPlanVideos('<div>Видео 1 - А<br>Видео 2 - Б</div>', 'Fornetti - статични постове (декември)')).toBeNull();
+  expect(countPlanVideos('<div>Видео 1 - А<br>Видео 2 - Б</div>', 'ReShape - видеа в клиника')).toBeNull();
+});
