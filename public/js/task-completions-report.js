@@ -158,7 +158,13 @@ function tcRenderTiles() {
   if (!data) { host.innerHTML = ''; return; }
   const items = (data.items || []).filter(tcVisible);
   // уникални задачи — една задача, отбелязана от няколко души/отдела, се брои веднъж
-  const tasks = new Set(items.map((it, i) => (it.task != null ? it.task : 'i' + i))).size;
+  // КП карта (контент план) се брои като толкова задачи, колкото видеа има разписани в нея
+  const byTask = new Map();
+  items.forEach((it, i) => {
+    const k = it.task != null ? it.task : 'i' + i;
+    byTask.set(k, Math.max(byTask.get(k) || 0, it.videos || 1));
+  });
+  const tasks = [...byTask.values()].reduce((x, y) => x + y, 0);
   const people = new Set(items.map((it) => it.user_id)).size;
   const team = items.filter((it) => (it.others || []).length).length;
   host.innerHTML = (data.mine
@@ -258,7 +264,8 @@ function tcRenderItems() {
     const open = _tcState.open.has(idx);
     html += '<tr><td>' + tcFmtWhen(it.occurred_at) + '</td><td>' + esc(it.name) + '</td>' +
       '<td>' + esc(it.department) + '</td>' +
-      '<td>' + (it.url ? '<a href="' + esc(it.url) + '" target="_blank">' + esc(it.title || '') + ' ↗</a>' : esc(it.title || '')) + '</td>' +
+      '<td>' + (it.url ? '<a href="' + esc(it.url) + '" target="_blank">' + esc(it.title || '') + ' ↗</a>' : esc(it.title || '')) +
+        (it.videos ? ' <span class="tr-filterchip" title="Контент план — брои се като толкова задачи, колкото видеа има разписани в картата">🎬 ' + it.videos + ' видеа</span>' : '') + '</td>' +
       '<td>' + (others.length
         ? '<button class="tc-cnt' + (open ? ' open' : '') + '" data-i="' + idx + '" title="Кой още от отдела е работил по задачата">👥 ' + others.length + '</button>'
         : '<span class="tr-dim">—</span>') + '</td></tr>';

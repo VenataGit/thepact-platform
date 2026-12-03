@@ -33,12 +33,50 @@ function ensureSchema() {
       .then(() => execute(
         'CREATE INDEX IF NOT EXISTS idx_task_completions_occurred ON task_completions (occurred_at DESC)'
       ))
+      // брой разписани видеа в КП карта (виж countPlanVideos); NULL = обикновена задача
+      .then(() => execute('ALTER TABLE task_completions ADD COLUMN IF NOT EXISTS videos INTEGER'))
       .catch((err) => {
         schemaReady = null; // да опита пак при следващото писане
         throw err;
       });
   }
   return schemaReady;
+}
+
+// Контент план (КП карта): контент криейтърът цъква „✓ Готово“, когато е разписал
+// плана — и това трябва да се брои като толкова задачи, колкото видеа има в него
+// (Венци, 03.12.2026). Видеата в КП картата са заглавия „Видео N - …“. Броят се
+// РАЗЛИЧНИТЕ номера — затова преведените на английски („Видео 1 - … (EN)“) не
+// удвояват; редове с „англ/EN/English/превод“ изобщо не се броят. Статичните постове
+// („Статичен пост N“) не са „Видео“ и не влизат. Неразписан шаблон („Видео 3 - ХХХ“)
+// не се брои. Карта на отделно видео („… КП-5 - Видео 2 - …“) → null (една задача).
+function countPlanVideos(html, title) {
+  if (/(^|[^\p{L}])(видео|video)\s*\d/iu.test(String(title || ''))) return null;
+  const text = String(html || '')
+    .replace(/<br\s*\/?>/gi, '\n').replace(/<\/(div|p|li|h\d|blockquote)>/gi, '\n')
+    .replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&');
+  const nums = new Set();
+  text.split('\n').forEach((line) => {
+    const m = /^\s*(?:видео|video)\s*№?\s*(\d{1,3})(?!\d)\s*[-–—:.]?\s*(.*)$/i.exec(line);
+    if (!m) return;
+    if (/англ|english|превод|(^|[^A-Za-z])(EN|ENG)([^A-Za-z]|$)/i.test(m[2])) return;
+    if (/^[ХXх x\s.,]*$/.test(m[2]) && m[2].trim()) return; // „ХХХ“ — още не е разписано
+    nums.add(Number(m[1]));
+  });
+  return nums.size || null;
+}
+
+// След отметката (на заден план — кликът не чака Basecamp): брои видеата в картата.
+function fillVideos(projectId, cardId, title) {
+  if (!projectId || /(^|[^\p{L}])(видео|video)\s*\d/iu.test(String(title || ''))) return;
+  (async () => {
+    const { getServiceAuth } = require('../services/basecamp-token');
+    const bc = require('../services/basecamp');
+    const auth = await getServiceAuth();
+    const card = await bc.getCard(auth.token, auth.account, projectId, cardId);
+    const n = countPlanVideos(card && card.content, (card && card.title) || title);
+    if (n) await execute('UPDATE task_completions SET videos = $1 WHERE bc_card_id = $2', [n, cardId]);
+  })().catch((err) => console.error('[task-completions videos]', err.message));
 }
 
 function cardIdOf(raw) {
@@ -126,6 +164,7 @@ router.post('/toggle', requireAuth, async (req, res) => {
        String((req.body && req.body.title) || '').slice(0, 300),
        String((req.body && req.body.url) || '').slice(0, 500)]
     );
+    fillVideos(projectId, cardId, req.body && req.body.title);
     // ON CONFLICT DO NOTHING връща null само при надпревара между два бързи клика —
     // и в двата случая крайният резултат Е "маркирано", затова връщаме done: true.
     res.json({ done: true, occurredAt: row ? row.occurred_at : new Date() });
@@ -277,7 +316,7 @@ router.get('/report', requireAuth, async (req, res) => {
       loadConfig(),
       userPositions(),
       query(
-        `SELECT t.user_id, u.name, t.bc_card_id, t.title, t.url, t.occurred_at, ${TITLE_SQL} AS tkey
+        `SELECT t.user_id, u.name, t.bc_card_id, t.title, t.url, t.occurred_at, t.videos, ${TITLE_SQL} AS tkey
            FROM task_completions t
            JOIN users u ON u.id = t.user_id
           WHERE t.occurred_at >= $1::date AND t.occurred_at < $2::date + interval '1 day'
@@ -341,11 +380,11 @@ router.get('/report', requireAuth, async (req, res) => {
         .filter((o) => o.department === me.department);
 
       const b = byUser.get(r.user_id) || Object.assign({ user_id: r.user_id, count: 0, team_count: 0 }, me);
-      b.count += 1;
+      b.count += r.videos || 1; // КП карта = толкова задачи, колкото видеа има разписани
       if (others.length) b.team_count += 1;
       byUser.set(r.user_id, b);
 
-      return Object.assign({ user_id: r.user_id, task: root(i), title: r.title, url: r.url, occurred_at: r.occurred_at, others }, me);
+      return Object.assign({ user_id: r.user_id, task: root(i), videos: r.videos || null, title: r.title, url: r.url, occurred_at: r.occurred_at, others }, me);
     });
 
     // Месечна цел (Венци, 02.12.2026): колко задачи трябва да прави всеки на месец и
@@ -355,7 +394,7 @@ router.get('/report', requireAuth, async (req, res) => {
     const targetIds = Object.keys(cfg.targets).map(Number)
       .filter((id) => cfg.targets[id] > 0 && !hidden.has(id) && (!onlyUser || id === onlyUser));
     const monthCounts = targetIds.length ? await query(
-      `SELECT user_id, COUNT(*)::int AS n FROM task_completions
+      `SELECT user_id, SUM(COALESCE(videos, 1))::int AS n FROM task_completions
         WHERE user_id = ANY($1::int[]) AND occurred_at >= $2::date AND occurred_at < $3::date + interval '1 day'
         GROUP BY user_id`,
       [targetIds, monthFrom, to]
@@ -484,3 +523,4 @@ router.put('/settings/people/:userId', requireAuth, requireAdmin, async (req, re
 });
 
 module.exports = router;
+module.exports.countPlanVideos = countPlanVideos;
