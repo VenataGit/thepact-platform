@@ -18,6 +18,8 @@ const fp = require('../services/folder-paths');
 const fq = require('../services/folder-queue');
 const bch = require('../services/bc-html');
 const kpArchive = require('../services/kp-archive');
+const kpRes = require('../services/kp-resources');
+const { getServiceAuth } = require('../services/basecamp-token');
 
 const MAX_VIDEOS = 30; // hard safety cap so a malformed plan can't flood the board
 const MAX_ATTACH_BYTES = 200 * 1024 * 1024; // skip media larger than this
@@ -265,7 +267,10 @@ router.get('/init', requireAuth, async (req, res) => {
         plans.forEach((p) => { const r = m.get(String(p.id)); if (r) p.draft = { by: r.updated_by_name, at: r.updated_at }; });
       }
     } catch (e) { console.error('[kp-split drafts init]', e.message); }
-    res.json({ destinations, plans });
+    // Падащото меню „Контент криейтър" (Венци, 03.12.2026) — криейтърите първи.
+    let people = [];
+    try { people = await kpRes.listPeople(); } catch (e) { console.error('[kp-split people]', e.message); }
+    res.json({ destinations, plans, people });
   } catch (err) {
     console.error('[kp-split init]', err.message);
     res.status(err.code === 'NO_USER_TOKEN' ? 401 : 502).json({ error: err.message });
@@ -363,6 +368,22 @@ router.post('/create', requireAuth, async (req, res) => {
     );
     if (skippedByUser.size) sections = sections.filter((s) => !skippedByUser.has(s.videoNumber));
 
+    // Кой контент криейтър е писал всяко видео (Венци, 03.12.2026): { N: personId }.
+    // Името отива най-долу в описанието на задачата („Контент криейтър - Х", без таг),
+    // а той става отговорник на to-do-то за необходимите ресурси.
+    const creatorIdOf = {};
+    const rawCreators = ((req.body || {}).creators) || {};
+    for (const [k, v] of Object.entries(rawCreators)) {
+      const n = parseInt(k, 10);
+      if (Number.isFinite(n) && /^\d+$/.test(String(v || ''))) creatorIdOf[n] = String(v);
+    }
+    const creatorPeople = await kpRes.peopleByIds(Object.values(creatorIdOf));
+    const creatorOf = (n) => creatorPeople.get(creatorIdOf[n]) || null;
+    const noCreator = sections.filter((s) => !creatorOf(s.videoNumber)).map((s) => s.videoNumber);
+    if (sections.length && noCreator.length) {
+      return res.status(400).json({ error: 'Избери контент криейтър за всички видеа (липсва за видео ' + noCreator.join(', ') + ').' });
+    }
+
     // Find the "Разпределение" (Triage) column in the destination board.
     // ВАЖНО: намираме я ПРЕДИ да пипнем датите в плана — иначе при липсваща колона
     // планът щеше да остане пренаписан, без да е създадена нито една задача.
@@ -440,6 +461,7 @@ router.post('/create', requireAuth, async (req, res) => {
           sectionItems(split.before, attachMap, blocks),
           fp.locationLines(title),
           sectionItems(split.after, attachMap, blocks),
+          [bch.line(kpRes.creatorLine(creatorOf(s.videoNumber).name))],
         ]));
         const newCard = await bc.createCard(token, account, projectId, target.id, { title, content, due_on: publishDate || undefined });
         // Папките ги прави агентът в офиса — тук само записваме заявката (никога не хвърля).
@@ -459,6 +481,21 @@ router.post('/create', requireAuth, async (req, res) => {
         errors.push({ title, error: e.message });
       }
     }
+    // --- необходимите ресурси → една to-do задача за целия план (Венци, 03.12.2026) ---
+    // Видеата от тази операция, в които „/Необходими ресурси - …/" има съдържание.
+    // Пише роботът ThePactAlerts; грешка тук не спира нищо друго.
+    const resItems = sections.map((s) => ({
+      cardTitle: (prefix + ' - Видео ' + s.videoNumber + ' - ' + s.title).trim(),
+      resources: kpRes.parseResources(s.sectionText),
+      creator: creatorOf(s.videoNumber),
+    })).filter((it) => it.resources && it.creator);
+    let resourcesTodo;
+    try {
+      resourcesTodo = await kpRes.postResourcesTodo({ auth: await getServiceAuth(), projectId, planTitle: card.title, items: resItems });
+    } catch (e) {
+      resourcesTodo = { ok: false, count: resItems.length, error: e.message };
+    }
+
     // --- планът си свърши работата: архивира се и отива в Not now (Венци, 22.08.2026;
     // от 12.10.2026 Not now вместо Done, за да не го изтрие Basecamp след месец) ---
     // Условието е „планът е разбит ДОКРАЙ", а не „създадени са нови карти". Разликата
@@ -518,7 +555,7 @@ router.post('/create', requireAuth, async (req, res) => {
       planUpdate,
       planDates,
       unusedDates: unusedPlanDates(planDates, sections.map((s) => dateOf[s.videoNumber])),
-      archive, movedToDone,
+      archive, movedToDone, resourcesTodo,
     });
   } catch (err) {
     console.error('[kp-split create]', err.message);

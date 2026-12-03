@@ -18,7 +18,12 @@
 // автоматично В ПЛАТФОРМАТА (таблица kp_split_drafts, една на контент план, обща за
 // всички), докато задачите не са създадени. Рефреш, затваряне или друг човек/компютър
 // не ги губи — при „Преглед" на същия план се връщат и могат да се коригират.
-var _kps = { init: null, cardId: null, videos: [], planDates: [], truncated: false, sort: 'num' };
+//
+// От 03.12.2026 (Венци): „Контент криейтър" — падащо меню кой е писал плана (+ по
+// желание втори човек; тогава за всяко видео се избира чие е). Името отива най-долу в
+// описанието на всяка задача, а необходимите ресурси от видеата стават една to-do
+// задача в „Необходими ресурси по КП" с него като отговорник.
+var _kps = { init: null, cardId: null, videos: [], planDates: [], truncated: false, sort: 'num', creator1: '', creator2: '' };
 
 async function showKpSplit() {
   if (typeof closeAllDropdowns === 'function') closeAllDropdowns();
@@ -80,6 +85,14 @@ function kpsRenderForm() {
   }).join('');
   kpsBody(
     '<div class="kps-field"><label>Контент план (от Pre-Production)</label><select id="kpsPlan" class="kps-select" onchange="kpsClearPreview()">' + planOpts + '</select></div>' +
+    '<div class="kps-field"><label>Контент криейтър (кой е писал плана)</label>' +
+      '<select id="kpsCreator1" class="kps-select" onchange="kpsCreatorsChange()">' + kpsPeopleOpts(_kps.creator1) + '</select>' +
+      '<div id="kpsCreator2Box"' + (_kps.creator2 ? '' : ' hidden') + ' style="margin-top:6px">' +
+        '<select id="kpsCreator2" class="kps-select" onchange="kpsCreatorsChange()">' + kpsPeopleOpts(_kps.creator2, 'втори човек — избери') + '</select>' +
+        '<div class="kps-muted">При двама души избери до всяко видео в прегледа кой го е писал.</div>' +
+      '</div>' +
+      '<button type="button" class="kps-vtoggle" id="kpsCreator2Btn" style="margin-top:6px" onclick="kpsToggleCreator2()">' + (_kps.creator2 ? '− Махни втория човек' : '+ Добави втори човек') + '</button>' +
+    '</div>' +
     '<div class="kps-field"><label>Дестинация — мини-задачите отиват в „Разпределение"</label><div class="kps-radios">' + destRadios + '</div></div>' +
     '<button class="btn btn-primary kps-btn" onclick="kpsPreview()">Преглед</button>' +
     '<div id="kpsPreview"></div>'
@@ -94,6 +107,41 @@ function kpsRenderForm() {
       ' — натисни „Преглед“, за да ги видиш и коригираш.</div>';
   }
 }
+
+// ---- Контент криейтър (Венци, 03.12.2026) ----
+function kpsPeopleOpts(sel, placeholder) {
+  var people = (_kps.init && _kps.init.people) || [];
+  var cc = people.filter(function (p) { return p.kp_responsible; }), rest = people.filter(function (p) { return !p.kp_responsible; });
+  var opt = function (p) { return '<option value="' + esc(String(p.person_id)) + '"' + (String(p.person_id) === String(sel || '') ? ' selected' : '') + '>' + esc(p.name) + '</option>'; };
+  return '<option value="">' + esc(placeholder || '— избери —') + '</option>' +
+    (cc.length ? '<optgroup label="Контент криейтъри">' + cc.map(opt).join('') + '</optgroup>' : '') +
+    (rest.length ? '<optgroup label="Други">' + rest.map(opt).join('') + '</optgroup>' : '');
+}
+function kpsPersonName(id) {
+  var p = ((_kps.init && _kps.init.people) || []).filter(function (x) { return String(x.person_id) === String(id); })[0];
+  return p ? p.name : '';
+}
+function kpsCreatorsChange() {
+  var a = document.getElementById('kpsCreator1'), b = document.getElementById('kpsCreator2');
+  _kps.creator1 = a ? a.value : '';
+  _kps.creator2 = (b && !document.getElementById('kpsCreator2Box').hidden) ? b.value : '';
+  if (!_kps.creator2) (_kps.videos || []).forEach(function (v) { v.creator = 1; });
+  kpsRenderList();
+}
+function kpsToggleCreator2() {
+  var box = document.getElementById('kpsCreator2Box'), btn = document.getElementById('kpsCreator2Btn');
+  if (!box) return;
+  box.hidden = !box.hidden;
+  if (box.hidden) { var b = document.getElementById('kpsCreator2'); if (b) b.value = ''; }
+  if (btn) btn.textContent = box.hidden ? '+ Добави втори човек' : '− Махни втория човек';
+  kpsCreatorsChange();
+}
+function kpsVideoCreator(i, val) {
+  var v = _kps.videos[i]; if (!v) return;
+  v.creator = val === '2' ? 2 : 1;
+  if (v.open) { var box = document.getElementById('kpsFull' + i); if (box) box.innerHTML = kpsFullHtml(v); }
+}
+function kpsCreatorIdOf(v) { return (v.creator === 2 && _kps.creator2) ? _kps.creator2 : _kps.creator1; }
 
 // ---- Чернова (автоматично запазване в платформата) ----
 function kpsDraftWho(d) {
@@ -210,7 +258,7 @@ async function kpsPreview() {
         videoNumber: v.videoNumber, cardTitle: v.cardTitle, snippet: v.snippet,
         mediaCount: v.mediaCount, body: v.body, steps: v.steps || [],
         publishDate: v.publishDate || '', origDate: v.publishDate || '', open: false,
-        skip: false, existingCardUrl: v.existingCardUrl || null,
+        skip: false, existingCardUrl: v.existingCardUrl || null, creator: 1,
       };
     });
     _kps.sort = 'num';
@@ -282,6 +330,11 @@ function kpsRowHtml(v, i) {
           ' value="' + esc(v.publishDate) + '" title="Дата за публикуване — може да се смени преди създаването"' +
           (v.skip ? ' disabled' : '') +
           ' onchange="kpsDateChange(' + i + ', this.value)">' +
+        (_kps.creator2 ? '<select class="kps-select kps-vcreator" title="Кой контент криейтър е писал това видео" style="width:auto"' +
+          ' onchange="kpsVideoCreator(' + i + ', this.value)">' +
+          '<option value="1"' + (v.creator !== 2 ? ' selected' : '') + '>' + esc(kpsPersonName(_kps.creator1) || '1-ви човек') + '</option>' +
+          '<option value="2"' + (v.creator === 2 ? ' selected' : '') + '>' + esc(kpsPersonName(_kps.creator2) || '2-ри човек') + '</option>' +
+        '</select>' : '') +
         '<button type="button" class="kps-vtoggle" id="kpsTgl' + i + '" onclick="kpsToggle(' + i + ')">' + (v.open ? 'Скрий' : 'Преглед') + '</button>' +
         '<button type="button" class="kps-vskip" id="kpsSkip' + i + '" onclick="kpsSkipToggle(' + i + ')">' + (v.skip ? 'Включи' : 'Пропусни') + '</button>' +
       '</div>' +
@@ -337,7 +390,7 @@ function kpsFullHtml(v) {
     '<div class="kps-full__lbl">Due date (дата за публикуване)</div>' +
     '<div class="kps-full__val">' + (v.publishDate ? esc(formatDate(v.publishDate)) : '⚠ няма дата') + '</div>' +
     '<div class="kps-full__lbl">Описание, което ще влезе в задачата</div>' +
-    '<pre class="kps-full__pre">' + esc(v.body || '(празно)') + '</pre>' +
+    '<pre class="kps-full__pre">' + esc((v.body || '(празно)') + (kpsPersonName(kpsCreatorIdOf(v)) ? '\n\nКонтент криейтър - ' + kpsPersonName(kpsCreatorIdOf(v)) : '')) + '</pre>' +
     '<div class="kps-full__lbl">Стъпки, които ще се създадат</div>' +
     '<ul class="kps-steplist">' + steps + '</ul>' +
   '</div>';
@@ -412,17 +465,21 @@ async function kpsCreate() {
   var destEl = document.querySelector('input[name="kpsDest"]:checked');
   var destBoardId = destEl && destEl.value;
   if (!cardId || !destBoardId) return;
-  var dates = {}, skipNums = [];
+  if (!_kps.creator1) { alert('Избери контент криейтър (кой е писал плана).'); return; }
+  var dates = {}, skipNums = [], creators = {}, usedSecond = false;
   (_kps.videos || []).forEach(function (v) {
     if (v.skip) { skipNums.push(v.videoNumber); return; }
     if (v.publishDate) dates[v.videoNumber] = v.publishDate;
+    creators[v.videoNumber] = kpsCreatorIdOf(v);
+    if (_kps.creator2 && v.creator === 2) usedSecond = true;
   });
+  if (_kps.creator2 && !usedSecond) { alert('Добавен е втори човек — избери до видеата, които той е писал, неговото име (или махни втория човек).'); return; }
   var rbox = document.getElementById('kpsResult');
   var btns = Array.prototype.slice.call(document.querySelectorAll('.kps-btn'));
   btns.forEach(function (b) { b.disabled = true; });
   if (rbox) rbox.innerHTML = '<div class="kps-muted">Създавам задачите в Basecamp и прехвърлям медията… може да отнеме малко (не затваряй прозореца).</div>';
   try {
-    var res = await fetch('/api/kp-split/create', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cardId: cardId, destBoardId: destBoardId, dates: dates, skip: skipNums }) });
+    var res = await fetch('/api/kp-split/create', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cardId: cardId, destBoardId: destBoardId, dates: dates, skip: skipNums, creators: creators }) });
     var data = await res.json();
     if (!res.ok || data.error) { if (rbox) rbox.innerHTML = '<div class="kps-err">' + esc(data.error || 'Грешка.') + '</div>'; btns.forEach(function (b) { b.disabled = false; }); return; }
     kpsLegacyClear(cardId); // задачите са пуснати — сървърът сам трие черновата (ако няма грешки)
@@ -435,6 +492,15 @@ async function kpsCreate() {
       else html += '<div class="kps-err">Задачите са с новите дати, но контент планът НЕ можа да се обнови' + (pu.error ? ': ' + esc(pu.error) : '') + ' — смени датите там ръчно.</div>';
     }
     html += kpsArchiveHtml(data);
+    var rt = data.resourcesTodo;
+    if (rt && rt.ok && rt.count && rt.url) {
+      html += '<div class="kps-muted">' + (rt.skipped ? 'To-do за необходимите ресурси вече съществува' : 'Пусната е to-do задача за необходимите ресурси (' + rt.count + ' видеа)') +
+        ' → <a href="' + esc(rt.url) + '" target="_blank" rel="noopener">отвори</a>.</div>';
+    } else if (rt && rt.ok && !rt.count) {
+      html += '<div class="kps-muted">Няма видеа с „Необходими ресурси" — to-do не е пуснато.</div>';
+    } else if (rt) {
+      html += '<div class="kps-err">To-do за необходимите ресурси не се пусна: ' + esc(rt.error || '') + '</div>';
+    }
     if ((data.unusedDates || []).length) {
       html += '<div class="kps-warn">⚠ Дати без насрочено видео: <b>' +
         data.unusedDates.map(function (d) { return esc(formatDate(d)); }).join(', ') + '</b></div>';

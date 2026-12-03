@@ -529,6 +529,35 @@ async function getTodos(token, account, projectId, todolistId, { completed = fal
   return pagedGet(`${API_BASE}/${account}/buckets/${projectId}/todolists/${todolistId}/todos.json${qs}`, token, 30);
 }
 
+// Нов to-do списък в todoset. POST .../todosets/{id}/todolists.json
+async function createTodoList(token, account, projectId, todosetId, { name, description } = {}) {
+  const body = { name };
+  if (description) body.description = description;
+  const r = await bcFetch(`${API_BASE}/${account}/buckets/${projectId}/todosets/${todosetId}/todolists.json`, {
+    method: 'POST',
+    headers: headers({ Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }),
+    body: JSON.stringify(body),
+  });
+  if (!r.ok) { const b = await r.text().catch(() => ''); throw new Error(`Basecamp create todolist failed (${r.status}): ${b.slice(0, 200)}`); }
+  return r.json();
+}
+
+// Нова to-do задача в списък. notify=true известява отговорниците (assignee_ids).
+async function createTodo(token, account, projectId, todolistId, { content, description, assignee_ids, due_on, notify } = {}) {
+  const body = { content };
+  if (description) body.description = description;
+  if (assignee_ids && assignee_ids.length) body.assignee_ids = assignee_ids;
+  if (due_on) body.due_on = due_on;
+  if (notify) body.notify = true;
+  const r = await bcFetch(`${API_BASE}/${account}/buckets/${projectId}/todolists/${todolistId}/todos.json`, {
+    method: 'POST',
+    headers: headers({ Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }),
+    body: JSON.stringify(body),
+  });
+  if (!r.ok) { const b = await r.text().catch(() => ''); throw new Error(`Basecamp create todo failed (${r.status}): ${b.slice(0, 200)}`); }
+  return r.json();
+}
+
 // Групите вътре в един to-do лист (Basecamp ги връща като mini-списъци със свои
 // id-та; задачите в група НЕ излизат от todos.json на родителския лист).
 async function getTodoGroups(token, account, projectId, todolistId) {
@@ -696,6 +725,8 @@ module.exports = {
   getTodoLists,
   getTodos,
   getTodoGroups,
+  createTodoList,
+  createTodo,
   getCampfireLines,
   getRecordingsSince,
   createMessage,
