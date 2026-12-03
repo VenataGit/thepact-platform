@@ -264,3 +264,6 @@ tr.tc-inactive td { opacity: 0.6; }
 .ot-neg { color: #ff8f88; }
 .ot-calc--minus { background: rgba(229, 83, 75, 0.08); border-color: rgba(229, 83, 75, 0.35); }
 .ot-calc--minus .ot-calc__big { color: #ff8f88; }
+
+/* Готови задачи — почти до краищата, но не повече от 1800px (Венци, 03.12.2026) */
+.home-content-box--wide.tc-page { max-width: 1800px; }

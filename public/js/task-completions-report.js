@@ -57,7 +57,7 @@ async function renderTaskCompletionsReport(el) {
   if (!_tcState.from) Object.assign(_tcState, tcPreset('today'), { person: null, dept: null });
 
   el.innerHTML = `
-    <div class="home-content-box home-content-box--wide tr-page">
+    <div class="home-content-box home-content-box--wide tr-page tc-page">
       <div class="tr-head">
         <h2>✓ ${mine ? 'Моите готови задачи' : 'Готови задачи'}</h2>
         <div class="tr-presets">
@@ -82,7 +82,7 @@ async function renderTaskCompletionsReport(el) {
       <div class="tr-presets" id="tcDeptFilter" style="margin-bottom:12px"></div>
       <div class="tr-tiles" id="tcTiles"></div>
       <div class="tr-box" id="tcGoalsBox" style="display:none"><h3 id="tcGoalsTitle">🎯 Месечна цел</h3><div id="tcGoals"></div></div>
-      <div class="tr-box"${mine ? ' style="display:none"' : ''}><h3>Класация по човек</h3><div id="tcByUser"></div></div>
+      <div class="tr-box"${mine ? ' style="display:none"' : ''}><h3 id="tcByUserTitle">Класация по човек</h3><div id="tcByUser"></div></div>
       <div class="tr-box"><h3 id="tcItemsTitle">Готови задачи</h3><div id="tcItems"></div></div>
     </div>
     <div class="tc-modal-bg" id="tcModal"><div class="tc-modal" id="tcModalBody"></div></div>`;
@@ -218,32 +218,45 @@ function tcRenderGoals() {
   const box = document.getElementById('tcGoalsBox');
   const m = _tcState.data && _tcState.data.month;
   const goals = ((m && m.goals) || []).filter(tcVisible);
-  if (!goals.length) { box.style.display = 'none'; return; }
+  // за админите целта е събрана в „Класация по човек“ (Венци, 03.12.2026)
+  if (!goals.length || !_tcState.data.mine) { box.style.display = 'none'; return; }
   box.style.display = '';
   document.getElementById('tcGoalsTitle').textContent = '🎯 Месечна цел — ' + tcMonthLabel();
   document.getElementById('tcGoals').innerHTML = '<table class="admin-table tr-table"><thead><tr><th>Човек</th><th>Направени / цел</th><th style="width:45%">Изпълнение</th></tr></thead><tbody>' +
-    goals.map((g) => {
-      const pct = tcPct(g);
-      return '<tr><td><b>' + esc(g.name) + '</b></td><td>' + g.done + ' / ' + g.target + tcGoalNote(g) + '</td>' +
-        '<td><div style="display:flex;align-items:center;gap:8px"><div style="flex:1;height:8px;border-radius:4px;background:rgba(127,127,127,.25);overflow:hidden">' +
-        '<div style="height:100%;width:' + Math.min(pct, 100) + '%;background:' + (pct >= 100 ? '#2e9e5b' : '#3b82f6') + '"></div></div>' +
-        '<b>' + pct + '%</b></div></td></tr>';
-    }).join('') + '</tbody></table>';
+    goals.map((g) => '<tr><td><b>' + esc(g.name) + '</b></td><td>' + g.done + ' / ' + g.target + tcGoalNote(g) + '</td>' +
+      '<td>' + tcGoalBar(g) + '</td></tr>').join('') + '</tbody></table>';
 }
 
-// ---------- класация ----------
+function tcGoalBar(g) {
+  const pct = tcPct(g);
+  return '<div style="display:flex;align-items:center;gap:8px;min-width:140px"><div style="flex:1;height:8px;border-radius:4px;background:rgba(127,127,127,.25);overflow:hidden">' +
+    '<div style="height:100%;width:' + Math.min(pct, 100) + '%;background:' + (pct >= 100 ? '#2e9e5b' : '#3b82f6') + '"></div></div>' +
+    '<b>' + pct + '%</b></div>';
+}
+
+// ---------- класация (+ месечната цел в същата таблица) ----------
 
 function tcRenderByUser() {
   const data = _tcState.data;
-  const rows = ((data && data.byUser) || []).filter(tcVisible);
+  // + хората с месечна цел, които още нямат отметки за периода (иначе биха изчезнали)
+  const all = ((data && data.byUser) || []).slice();
+  ((data && data.month && data.month.goals) || []).forEach((g) => {
+    if (!all.some((u) => u.user_id === g.user_id)) {
+      all.push({ user_id: g.user_id, name: g.name, position: '', department: g.department, count: 0, team_count: 0 });
+    }
+  });
+  const rows = all.filter(tcVisible);
+  const hasGoals = rows.some((u) => tcGoalOf(u.user_id));
+  document.getElementById('tcByUserTitle').textContent = 'Класация по човек' + (hasGoals ? ' · 🎯 месечна цел — ' + tcMonthLabel() : '');
   const host = document.getElementById('tcByUser');
   host.innerHTML = rows.length
-    ? '<table class="admin-table tr-table"><thead><tr><th>#</th><th>Човек</th><th>Позиция</th><th>Отдел</th><th>Готови задачи</th><th title="Колко от задачите е правил сам и колко заедно с колега от СЪЩИЯ отдел">сам / с колега</th><th title="Месечната цел от ⚙ Настройки — броят се задачите от 1-во число на месеца до датата „до“">Месечна цел</th></tr></thead><tbody>' +
+    ? '<table class="admin-table tr-table"><thead><tr><th>#</th><th>Човек</th><th>Позиция</th><th>Отдел</th><th>Готови задачи</th><th title="Колко от задачите е правил сам и колко заедно с колега от СЪЩИЯ отдел">сам / с колега</th><th title="Месечната цел от ⚙ Настройки — броят се задачите от 1-во число на месеца до датата „до“">Месечна цел (направени / цел)</th><th>Изпълнение</th></tr></thead><tbody>' +
       rows.map((u, i) => '<tr class="tc-user-row' + (_tcState.person === u.user_id ? ' cr-active' : '') + '" data-u="' + u.user_id + '">' +
         '<td>' + (i + 1) + '</td><td><b>' + esc(u.name) + '</b></td>' +
         '<td>' + esc(u.position) + '</td><td>' + esc(u.department) + '</td><td>' + u.count + '</td>' +
         '<td class="tc-split">' + (u.count - u.team_count) + ' сам · <b>' + u.team_count + ' с колега</b></td>' +
-        '<td>' + ((g) => (g ? g.done + ' / ' + g.target + ' · <b>' + tcPct(g) + '%</b>' : '<span class="tr-dim">—</span>'))(tcGoalOf(u.user_id)) + '</td></tr>').join('') +
+        ((g) => (g ? '<td>' + g.done + ' / ' + g.target + tcGoalNote(g) + '</td><td>' + tcGoalBar(g) + '</td>'
+          : '<td><span class="tr-dim">—</span></td><td></td>'))(tcGoalOf(u.user_id)) + '</tr>').join('') +
       '</tbody></table>'
     : '<div class="tr-empty">Никой не е отбелязал задача като готова за периода.</div>';
   host.querySelectorAll('.tc-user-row').forEach((row) => row.addEventListener('click', () => {
