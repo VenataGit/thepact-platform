@@ -17,3 +17,15 @@ test('само КП карти; статичните постове не се б
   expect(countPlanVideos('<div>Видео 1 - А<br>Видео 2 - Б</div>', 'Fornetti - статични постове (декември)')).toBeNull();
   expect(countPlanVideos('<div>Видео 1 - А<br>Видео 2 - Б</div>', 'ReShape - видеа в клиника')).toBeNull();
 });
+
+const { absentWorkDays, workDaysBetween } = require('../src/routes/task-completions');
+
+test('отсъствия: само работните дни в месеца, без двойно броене', () => {
+  expect(workDaysBetween('2026-12-01', '2026-12-31')).toBe(20); // 24–26.12 са празници
+  const abs = [
+    { date_from: '2026-11-28', date_to: '2026-12-04' }, // 1–4.12 = 4 работни дни
+    { date_from: '2026-12-03', date_to: '2026-12-08' }, // 5–6 са уикенд → +7, +8
+    { date_from: '2026-12-24', date_to: '2026-12-27' }, // празници + уикенд → 0
+  ];
+  expect(absentWorkDays(abs, '2026-12-01', '2026-12-31')).toBe(6);
+});

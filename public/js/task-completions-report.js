@@ -169,7 +169,7 @@ function tcRenderTiles() {
   const team = items.filter((it) => (it.others || []).length).length;
   host.innerHTML = (data.mine
     ? [['Мои готови задачи за периода', tasks], ['от тях с колега от отдела', team]].concat(
-      ((g) => (g ? [['Моята цел за ' + tcMonthLabel(), g.target], ['Изпълнено за месеца (' + g.done + ' / ' + g.target + ')', tcPct(g) + '%']] : []))(
+      ((g) => (g ? [['Моята цел за ' + tcMonthLabel() + (g.absent_days ? ' (' + g.absent_days + ' дни отсъствие)' : ''), g.target],['Изпълнено за месеца (' + g.done + ' / ' + g.target + ')', tcPct(g) + '%']] : []))(
         ((data.month && data.month.goals) || [])[0]))
     : [['Готови задачи за периода', tasks], ['Хора, отбелязали поне една', people], ['Застъпвания в отдела (2+ души по задача)', team]]
   ).map((x) => '<div class="tr-tile"><div class="tr-tile__num">' + x[1] + '</div><div class="tr-tile__label">' + x[0] + '</div></div>').join('');
@@ -197,7 +197,13 @@ function tcGoalOf(userId) {
 }
 
 function tcPct(g) {
-  return Math.round((g.done / g.target) * 100);
+  return g.target ? Math.round((g.done / g.target) * 100) : 100;
+}
+
+// „цел 40 → 34 (3 дни отсъствие)" — когато отпуска/болничен са намалили целта
+function tcGoalNote(g) {
+  return g.absent_days ? ' <span class="tr-dim" title="Целта е намалена спрямо работните дни, в които е бил на работа (' +
+    (g.work_days - g.absent_days) + ' от ' + g.work_days + ')">(от ' + g.base_target + ' · ' + g.absent_days + ' дни отсъствие)</span>' : '';
 }
 
 function tcMonthLabel() {
@@ -218,7 +224,7 @@ function tcRenderGoals() {
   document.getElementById('tcGoals').innerHTML = '<table class="admin-table tr-table"><thead><tr><th>Човек</th><th>Направени / цел</th><th style="width:45%">Изпълнение</th></tr></thead><tbody>' +
     goals.map((g) => {
       const pct = tcPct(g);
-      return '<tr><td><b>' + esc(g.name) + '</b></td><td>' + g.done + ' / ' + g.target + '</td>' +
+      return '<tr><td><b>' + esc(g.name) + '</b></td><td>' + g.done + ' / ' + g.target + tcGoalNote(g) + '</td>' +
         '<td><div style="display:flex;align-items:center;gap:8px"><div style="flex:1;height:8px;border-radius:4px;background:rgba(127,127,127,.25);overflow:hidden">' +
         '<div style="height:100%;width:' + Math.min(pct, 100) + '%;background:' + (pct >= 100 ? '#2e9e5b' : '#3b82f6') + '"></div></div>' +
         '<b>' + pct + '%</b></div></td></tr>';
@@ -321,8 +327,10 @@ async function tcOpenSettings() {
   const body = document.getElementById('tcModalBody');
   modal.classList.add('on');
   body.innerHTML = '<div class="tr-empty">Зареждам…</div>';
-  let s;
-  try { s = await tcApi('GET', '/api/task-completions/settings'); } catch (e) {
+  let s, ab;
+  try {
+    [s, ab] = await Promise.all([tcApi('GET', '/api/task-completions/settings'), tcApi('GET', '/api/task-completions/settings/absences')]);
+  } catch (e) {
     body.innerHTML = '<div class="tr-empty">' + esc(e.message) + '</div>';
     return;
   }
@@ -346,7 +354,22 @@ async function tcOpenSettings() {
       '<td class="tr-dim">' + esc(p.department) + '</td><td>' + p.total + '</td>' +
       '<td><input type="number" min="0" max="10000" step="1" style="width:70px" data-target="' + p.user_id + '" value="' + (p.target || '') + '" placeholder="—"></td>' +
       '<td><input type="checkbox" data-show="' + p.user_id + '"' + (p.hidden ? '' : ' checked') + '></td></tr>').join('') +
-    '</tbody></table>';
+    '</tbody></table>' +
+    '<h4>Отсъствия (отпуска, болничен…)</h4>' +
+    '<p class="tr-dim">Месечната цел се намалява спрямо работните дни, в които човекът е бил на работа. Пример: цел 40, месецът има 20 работни дни, 5 дни отпуска → цел 30. Уикендите и официалните празници не се броят.</p>' +
+    '<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:10px">' +
+      '<select id="tcAbsUser"><option value="">— човек —</option>' + s.people.filter((p) => p.active).map((p) => '<option value="' + p.user_id + '">' + esc(p.name) + '</option>').join('') + '</select>' +
+      '<select id="tcAbsKind">' + ab.kinds.map((k) => '<option>' + esc(k) + '</option>').join('') + '</select>' +
+      '<span>от</span><input type="date" id="tcAbsFrom"><span>до</span><input type="date" id="tcAbsTo">' +
+      '<input type="text" id="tcAbsNote" placeholder="бележка (по желание)" maxlength="300" style="width:160px">' +
+      '<button class="tr-apply" id="tcAbsAdd">+ Добави</button></div>' +
+    (ab.absences.length
+      ? '<table class="admin-table tr-table"><thead><tr><th>Човек</th><th>Вид</th><th>От</th><th>До</th><th>Работни дни</th><th>Бележка</th><th></th></tr></thead><tbody>' +
+        ab.absences.map((a) => '<tr><td>' + esc(a.name) + '</td><td>' + esc(a.kind) + '</td><td>' + esc(a.date_from) + '</td><td>' + esc(a.date_to) + '</td>' +
+          '<td>' + a.work_days + '</td><td class="tr-dim">' + esc(a.note || '') + '</td>' +
+          '<td><button class="tc-modal__x" data-abs-del="' + a.id + '" title="Изтрий">✕</button></td></tr>').join('') +
+        '</tbody></table>'
+      : '<div class="tr-empty">Няма въведени отсъствия.</div>');
 
   document.getElementById('tcModalX').addEventListener('click', tcCloseSettings);
   const saved = async (fn) => {
@@ -367,4 +390,20 @@ async function tcOpenSettings() {
     tcApi('PUT', '/api/task-completions/settings/people/' + inp.dataset.target, { target: inp.value === '' ? null : Number(inp.value) }))));
   body.querySelectorAll('[data-show]').forEach((cb) => cb.addEventListener('change', () => saved(() =>
     tcApi('PUT', '/api/task-completions/settings/people/' + cb.dataset.show, { hidden: !cb.checked }))));
+  document.getElementById('tcAbsFrom').addEventListener('change', (e) => {
+    const to = document.getElementById('tcAbsTo');
+    if (!to.value || to.value < e.target.value) to.value = e.target.value;
+  });
+  document.getElementById('tcAbsAdd').addEventListener('click', () => saved(() =>
+    tcApi('POST', '/api/task-completions/settings/absences', {
+      user_id: document.getElementById('tcAbsUser').value,
+      kind: document.getElementById('tcAbsKind').value,
+      date_from: document.getElementById('tcAbsFrom').value,
+      date_to: document.getElementById('tcAbsTo').value,
+      note: document.getElementById('tcAbsNote').value,
+    })));
+  body.querySelectorAll('[data-abs-del]').forEach((b) => b.addEventListener('click', () => {
+    if (!confirm('Да изтрия ли това отсъствие?')) return;
+    saved(() => tcApi('DELETE', '/api/task-completions/settings/absences/' + b.dataset.absDel));
+  }));
 }

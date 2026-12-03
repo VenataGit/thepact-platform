@@ -35,6 +35,18 @@ function ensureSchema() {
       ))
       // брой разписани видеа в КП карта (виж countPlanVideos); NULL = обикновена задача
       .then(() => execute('ALTER TABLE task_completions ADD COLUMN IF NOT EXISTS videos INTEGER'))
+      // отпуска / болничен / друго — за месечната цел (виж /report и /settings/absences)
+      .then(() => execute(`
+        CREATE TABLE IF NOT EXISTS task_absences (
+          id         BIGSERIAL PRIMARY KEY,
+          user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          date_from  DATE NOT NULL,
+          date_to    DATE NOT NULL,
+          kind       TEXT NOT NULL DEFAULT 'Отпуска',
+          note       TEXT NOT NULL DEFAULT '',
+          created_by INTEGER,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )`))
       .catch((err) => {
         schemaReady = null; // да опита пак при следващото писане
         throw err;
@@ -84,6 +96,40 @@ function fillVideos(projectId, cardId, title) {
     const n = countPlanVideos(card && card.content, (card && card.title) || title);
     if (n) await execute('UPDATE task_completions SET videos = $1 WHERE bc_card_id = $2', [n, cardId]);
   })().catch((err) => console.error('[task-completions videos]', err.message));
+}
+
+// ---------- работни дни за месечната цел (уикенди + официални празници) ----------
+const { holidaySet, ymd } = require('../services/workdays');
+
+function isWorkDay(d) {
+  const w = d.getUTCDay();
+  return w !== 0 && w !== 6 && !holidaySet(d.getUTCFullYear()).has(ymd(d));
+}
+
+// Работни дни от from до to включително ('YYYY-MM-DD').
+function workDaysBetween(from, to) {
+  let n = 0;
+  const d = new Date(from + 'T00:00:00Z');
+  const end = new Date(to + 'T00:00:00Z');
+  for (let i = 0; d <= end && i < 4000; i++, d.setUTCDate(d.getUTCDate() + 1)) if (isWorkDay(d)) n++;
+  return n;
+}
+
+function monthEnd(monthFrom) {
+  const d = new Date(monthFrom + 'T00:00:00Z');
+  return ymd(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)));
+}
+
+// Колко РАБОТНИ дни от месеца човекът е отсъствал — застъпващите се записи не се
+// броят двойно, а уикендите и празниците в отпуската не намаляват целта.
+function absentWorkDays(absences, monthFrom, monthTo) {
+  const days = new Set();
+  absences.forEach((a) => {
+    const d = new Date((a.date_from > monthFrom ? a.date_from : monthFrom) + 'T00:00:00Z');
+    const end = new Date((a.date_to < monthTo ? a.date_to : monthTo) + 'T00:00:00Z');
+    for (; d <= end; d.setUTCDate(d.getUTCDate() + 1)) if (isWorkDay(d)) days.add(ymd(d));
+  });
+  return days.size;
 }
 
 function cardIdOf(raw) {
@@ -407,13 +453,28 @@ router.get('/report', requireAuth, async (req, res) => {
       [targetIds, monthFrom, to]
     ) : [];
     const doneOf = new Map(monthCounts.map((c) => [c.user_id, c.n]));
-    const goals = targetIds.map((id) => ({
-      user_id: id, name: person(id).name, department: person(id).department, target: Number(cfg.targets[id]), done: doneOf.get(id) || 0,
-    })).sort((a, b) => b.done / b.target - a.done / a.target);
+    // Отсъствия (отпуска, болничен…; Венци, 03.12.2026): целта се смята спрямо
+    // работните дни, в които човекът реално е бил на работа през месеца.
+    const monthTo = monthEnd(monthFrom);
+    const workDays = workDaysBetween(monthFrom, monthTo);
+    const absences = targetIds.length ? await query(
+      `SELECT user_id, to_char(date_from, 'YYYY-MM-DD') AS date_from, to_char(date_to, 'YYYY-MM-DD') AS date_to
+         FROM task_absences WHERE user_id = ANY($1::int[]) AND date_from <= $3::date AND date_to >= $2::date`,
+      [targetIds, monthFrom, monthTo]
+    ) : [];
+    const goals = targetIds.map((id) => {
+      const absent = absentWorkDays(absences.filter((a) => a.user_id === id), monthFrom, monthTo);
+      const base = Number(cfg.targets[id]);
+      const target = workDays ? Math.round(base * Math.max(workDays - absent, 0) / workDays) : base;
+      return {
+        user_id: id, name: person(id).name, department: person(id).department,
+        target, base_target: base, absent_days: absent, work_days: workDays, done: doneOf.get(id) || 0,
+      };
+    }).sort((a, b) => (b.target ? b.done / b.target : 0) - (a.target ? a.done / a.target : 0));
 
     res.json({
       from, to, mine: !seeAll,
-      month: { from: monthFrom, to, goals },
+      month: { from: monthFrom, to, work_days: workDays, goals },
       departments: DEPARTMENTS,
       byUser: [...byUser.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'bg')),
       items: outItems,
@@ -529,5 +590,73 @@ router.put('/settings/people/:userId', requireAuth, requireAdmin, async (req, re
   }
 });
 
+// ---------- Отсъствия (само админ) ----------
+const ABSENCE_KINDS = ['Отпуска', 'Болничен', 'Друго'];
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+// GET /api/task-completions/settings/absences — последните 6 месеца + бъдещите.
+router.get('/settings/absences', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    await ensureSchema();
+    const rows = await query(
+      `SELECT a.id, a.user_id, u.name, to_char(a.date_from, 'YYYY-MM-DD') AS date_from,
+              to_char(a.date_to, 'YYYY-MM-DD') AS date_to, a.kind, a.note
+         FROM task_absences a JOIN users u ON u.id = a.user_id
+        WHERE a.date_to >= CURRENT_DATE - interval '6 months'
+        ORDER BY a.date_from DESC, u.name`
+    );
+    res.json({
+      kinds: ABSENCE_KINDS,
+      absences: rows.map((r) => Object.assign(r, { work_days: workDaysBetween(r.date_from, r.date_to) })),
+    });
+  } catch (err) {
+    console.error('[task-completions absences]', err.message);
+    res.status(500).json({ error: 'Вътрешна грешка' });
+  }
+});
+
+// POST /api/task-completions/settings/absences { user_id, date_from, date_to, kind, note }
+router.post('/settings/absences', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    await ensureSchema();
+    const b = req.body || {};
+    const userId = parseInt(b.user_id, 10);
+    const from = String(b.date_from || '').slice(0, 10);
+    const to = String(b.date_to || from).slice(0, 10);
+    const kind = ABSENCE_KINDS.includes(b.kind) ? b.kind : 'Друго';
+    if (!userId || !await queryOne('SELECT id FROM users WHERE id = $1', [userId])) {
+      return res.status(400).json({ error: 'Избери човек.' });
+    }
+    if (!DATE_RE.test(from) || !DATE_RE.test(to)) return res.status(400).json({ error: 'Въведи дати.' });
+    if (to < from) return res.status(400).json({ error: '„До“ е преди „От“.' });
+    if (workDaysBetween(from, to) > 400) return res.status(400).json({ error: 'Твърде дълъг период.' });
+    await execute(
+      `INSERT INTO task_absences (user_id, date_from, date_to, kind, note, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [userId, from, to, kind, String(b.note || '').slice(0, 300), req.user.userId || null]
+    );
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('[task-completions absences add]', err.message);
+    res.status(500).json({ error: 'Вътрешна грешка' });
+  }
+});
+
+// DELETE /api/task-completions/settings/absences/:id — грешно въведено отсъствие.
+router.delete('/settings/absences/:id', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    await ensureSchema();
+    const id = parseInt(req.params.id, 10);
+    if (!id) return res.status(400).json({ error: 'Невалиден запис.' });
+    await execute('DELETE FROM task_absences WHERE id = $1', [id]);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('[task-completions absences delete]', err.message);
+    res.status(500).json({ error: 'Вътрешна грешка' });
+  }
+});
+
 module.exports = router;
 module.exports.countPlanVideos = countPlanVideos;
+module.exports.absentWorkDays = absentWorkDays;
+module.exports.workDaysBetween = workDaysBetween;
