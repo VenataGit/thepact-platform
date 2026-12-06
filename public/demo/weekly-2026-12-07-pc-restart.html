@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="bg">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex">
+<title>Демо С2.1: Рестарт на офис компютъра от разстояние</title>
+<style>
+  :root { --bg:#111a1e; --card:#1b2930; --panel:rgba(255,255,255,.05); --hover:rgba(255,255,255,.07); --border:#1e3040;
+          --text:#e6e6e6; --sec:#9aa7ad; --dim:#66798a; --green:#46a374; --amber:#f5a623; --red:#e5534b; --blue:#4a9fe0; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); font-size:14px; line-height:1.45; }
+  button { font:inherit; color:inherit; }
+  header { padding:10px 24px; background:var(--card); border-bottom:1px solid var(--border); display:flex; gap:12px; align-items:center; flex-wrap:wrap; position:sticky; top:0; z-index:30; }
+  header h1 { font-size:15px; }
+  .badge { font-size:11px; padding:2px 8px; border-radius:10px; background:rgba(245,166,35,.15); color:var(--amber); }
+  .wrap { max-width:1500px; margin:14px auto 40px; padding:0 20px; display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+  .panel { background:var(--panel); border-radius:15px; padding:20px 24px; min-width:0; }
+  .full { grid-column:1 / -1; }
+  h2 { font-size:20px; margin-bottom:4px; }
+  .lead { color:var(--sec); margin-bottom:14px; }
+  .explain { background:var(--card); border:1px solid var(--border); border-left:3px solid var(--amber); border-radius:10px; padding:10px 14px; color:var(--sec); }
+  .explain b { color:var(--text); }
+  .btn { background:rgba(255,255,255,.06); border:1px solid rgba(255,255,255,.12); border-radius:8px; padding:6px 14px; cursor:pointer; font-size:13px; }
+  .btn:hover { background:rgba(255,255,255,.12); }
+  .btn.pri { background:var(--green); border-color:var(--green); color:#fff; font-weight:600; }
+  .btn.red { background:rgba(229,83,75,.15); border-color:rgba(229,83,75,.5); color:#ff9c95; font-weight:600; }
+  .btn:disabled { opacity:.45; cursor:default; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:8px 9px; border-bottom:1px solid rgba(255,255,255,.07); }
+  th { color:var(--dim); font-weight:600; font-size:12px; }
+  .ok { color:var(--green); } .warn { color:var(--amber); } .bad { color:var(--red); } .dim { color:var(--dim); }
+  .chat { background:#0d1417; border:1px solid var(--border); border-radius:12px; padding:14px; min-height:330px; display:flex; flex-direction:column; gap:10px; }
+  .msg { display:flex; gap:10px; }
+  .av { width:32px; height:32px; border-radius:50%; flex:none; display:grid; place-items:center; font-size:15px; background:#24343c; }
+  .bub { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:9px 12px; max-width:560px; }
+  .bub .who { font-size:12px; color:var(--dim); margin-bottom:3px; }
+  .bub .acts { display:flex; gap:8px; margin-top:9px; flex-wrap:wrap; }
+  .steps { list-style:none; display:flex; flex-direction:column; gap:7px; margin-top:4px; }
+  .steps li { display:flex; gap:10px; align-items:center; padding:8px 11px; border-radius:9px; background:rgba(255,255,255,.04); color:var(--dim); }
+  .steps li .ic { width:22px; text-align:center; }
+  .steps li.run { color:var(--amber); background:rgba(245,166,35,.08); }
+  .steps li.done { color:#7fd3a6; }
+  .tog { display:flex; gap:10px; align-items:center; padding:10px 0; border-bottom:1px solid rgba(255,255,255,.07); }
+  .sw { width:40px; height:22px; border-radius:11px; background:#33444c; position:relative; cursor:pointer; flex:none; }
+  .sw::after { content:""; position:absolute; top:3px; left:3px; width:16px; height:16px; border-radius:50%; background:#cfd8dc; transition:.2s; }
+  .sw.on { background:var(--green); } .sw.on::after { left:21px; }
+  .bar { height:26px; display:flex; border-radius:6px; overflow:hidden; margin:8px 0 4px; }
+  .bar div { height:100%; }
+  .legend { display:flex; gap:16px; font-size:12px; color:var(--sec); }
+  .legend span::before { content:""; display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:5px; background:var(--c); }
+  .num { font-size:28px; font-weight:700; }
+  .kpis { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin-top:12px; }
+  .kpi { background:rgba(255,255,255,.04); border:1px solid rgba(255,255,255,.08); border-radius:12px; padding:12px 14px; }
+  .kpi .l { color:var(--dim); font-size:12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>⚡ Офис компютърът — рестарт от разстояние</h1>
+  <span class="badge">ДЕМО · седмичен анализ С2.1 · измислени данни</span>
+</header>
+
+<div class="wrap">
+  <div class="panel full">
+    <h2>Какво стана тази седмица (пример)</h2>
+    <p class="lead">Компютърът не дава син екран, а <b>замръзва и остава изключен</b>, докато някой не натисне бутона. Роботите (опашката, AI заявките, компресорът) стоят през цялото време.</p>
+    <div class="bar" id="weekbar"></div>
+    <div class="legend"><span style="--c:var(--green)">работи</span><span style="--c:var(--red)">замръзнал / изключен</span><span style="--c:var(--amber)">щеше да е само ~3 мин с контакта</span></div>
+    <div class="kpis">
+      <div class="kpi"><div class="l">Спирания за 7 дни</div><div class="num bad">2</div></div>
+      <div class="kpi"><div class="l">Часове без роботи</div><div class="num bad">~23</div></div>
+      <div class="kpi"><div class="l">Сигнал до Венци след</div><div class="num">20 мин</div></div>
+      <div class="kpi"><div class="l">С контакта: обратно след</div><div class="num ok">~3 мин</div></div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>Сигналът в чата</h2>
+    <p class="lead">Същият сигнал като сега, но с бутон. Натисни „Рестартирай“.</p>
+    <div class="chat" id="chat">
+      <div class="msg"><div class="av">🤖</div><div class="bub"><div class="who">pc-watch · 22:55</div>
+        <b>Венци</b>, офис компютърът мълчи от <b>20 мин</b> (последен пулс 22:35).<br>
+        Не е чист рестарт и не е син екран — най-вероятно е замръзнал.<br>
+        Чакат: 2 задачи в опашката, 1 AI заявка.
+        <div class="acts"><button class="btn red" id="go">⚡ Рестартирай (изключи контакта за 10 сек)</button><button class="btn" id="wait">Изчакай 30 мин</button></div>
+      </div></div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>Какво се случва след бутона</h2>
+    <p class="lead">Сървърът казва на умния контакт „изключи, после включи“. BIOS-ът е настроен да пали компютъра, щом дойде ток.</p>
+    <ul class="steps" id="steps">
+      <li data-t="1200"><span class="ic">1</span>Контактът изключва тока</li>
+      <li data-t="1500"><span class="ic">2</span>10 сек без ток (компютърът е изцяло изгасен)</li>
+      <li data-t="1200"><span class="ic">3</span>Токът идва → BIOS пали компютъра сам</li>
+      <li data-t="1500"><span class="ic">4</span>Windows + автоматичен вход</li>
+      <li data-t="1200"><span class="ic">5</span>Роботите тръгват, първи пулс към сървъра</li>
+      <li data-t="900"><span class="ic">6</span>Ред в чата: „обратно след 3 мин“</li>
+    </ul>
+  </div>
+
+  <div class="panel">
+    <h2>Настройки</h2>
+    <div class="tog"><div class="sw on" data-k="btn"></div><div><b>Бутон в сигнала</b><br><span class="dim">Само Венци може да натиска.</span></div></div>
+    <div class="tog"><div class="sw" data-k="auto"></div><div><b>Сам през нощта (00:00–07:00)</b><br><span class="dim">Ако мълчи 30 мин, рестартира сам и пише в чата. Най-много веднъж на 2 часа.</span></div></div>
+    <div class="tog"><div class="sw on" data-k="guard"></div><div><b>Не и докато е „жив“</b><br><span class="dim">Ако пулсът дойде, докато чака — нищо не прави.</span></div></div>
+  </div>
+
+  <div class="panel">
+    <h2>История</h2>
+    <table>
+      <thead><tr><th>Кога</th><th>Какво</th><th>Обратно след</th></tr></thead>
+      <tbody id="hist">
+        <tr><td>Пет 20:40</td><td>замръзна, без син екран</td><td class="bad">15 ч 48 мин (на ръка)</td></tr>
+        <tr><td>Нед 03:34</td><td>замръзна, без син екран</td><td class="bad">7 ч 21 мин (на ръка)</td></tr>
+      </tbody>
+    </table>
+    <p class="dim" style="margin-top:10px">Контактът не лекува причината (паметта — Н7.4). Само съкращава престоя.</p>
+  </div>
+</div>
+
+<script>
+  // Седмицата: 168 часа, два прозореца без работа
+  const segs = [[0,92.7,'g'],[92.7,15.8,'r'],[108.5,14.6,'g'],[123.1,7.3,'r'],[130.4,37.6,'g']];
+  const bar = document.getElementById('weekbar');
+  segs.forEach(([s,w,c]) => { const d = document.createElement('div'); d.style.width = (w/168*100)+'%';
+    d.style.background = c==='g' ? 'var(--green)' : 'var(--red)'; d.title = c==='g' ? 'работи' : 'изключен ' + w + ' ч';
+    if (c==='r') d.style.backgroundImage = 'linear-gradient(90deg, var(--amber) 0 '+Math.max(3, 0.05/w*100*20)+'%, transparent 0)';
+    bar.appendChild(d); });
+
+  const chat = document.getElementById('chat');
+  function say(icon, who, html) { const m = document.createElement('div'); m.className = 'msg';
+    m.innerHTML = '<div class="av">'+icon+'</div><div class="bub"><div class="who">'+who+'</div>'+html+'</div>'; chat.appendChild(m); }
+  document.getElementById('wait').onclick = (e) => { e.target.disabled = true; say('🙂','Венци · 22:56','Изчакай 30 мин.'); say('🤖','pc-watch · 22:56','Добре — пак питам в 23:26, ако още мълчи.'); };
+  document.getElementById('go').onclick = async (e) => {
+    e.target.disabled = true; document.getElementById('wait').disabled = true;
+    say('🙂','Венци · 22:56','⚡ Рестартирай');
+    say('🤖','pc-watch · 22:56','Изключвам контакта за 10 сек…');
+    const lis = [...document.querySelectorAll('#steps li')];
+    for (const li of lis) { li.className = 'run'; li.querySelector('.ic').textContent = '⏳';
+      await new Promise(r => setTimeout(r, +li.dataset.t)); li.className = 'done'; li.querySelector('.ic').textContent = '✔'; }
+    say('🤖','pc-watch · 22:59','✅ Компютърът е обратно след <b>3 мин</b>. Опашката продължава (2 задачи), AI заявката е пусната пак.');
+    const tr = document.createElement('tr'); tr.innerHTML = '<td>днес 22:55</td><td>замръзна → рестарт с бутона</td><td class="ok">3 мин</td>';
+    document.getElementById('hist').appendChild(tr);
+  };
+  document.querySelectorAll('.sw').forEach(s => s.onclick = () => s.classList.toggle('on'));
+</script>
+</body>
+</html>
