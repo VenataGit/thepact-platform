@@ -6,7 +6,12 @@ jest.mock('../src/db/pool', () => ({
   execute: jest.fn(async () => ({})),
 }));
 jest.mock('../src/services/basecamp-token', () => ({ getServiceAuth: jest.fn(async () => ({ token: 't', account: 1 })) }));
-jest.mock('../src/services/basecamp', () => ({ getTodoLists: jest.fn(async () => []), getComments: jest.fn(async () => []) }));
+jest.mock('../src/services/basecamp', () => ({
+  API_BASE: 'https://x', getTodoLists: jest.fn(async () => []), getComments: jest.fn(async () => []),
+  authedGet: jest.fn(async () => ({ json: { id: 10586059115, title: 'Цялостно разписване на процеси', status: 'active' } })),
+  getTodoGroups: jest.fn(async () => []), getTodos: jest.fn(async () => []),
+  normalizeAppUrl: (u) => u,
+}));
 
 const dq = require('../src/services/dev-queue');
 
@@ -33,4 +38,16 @@ test('waitForWork се събужда, когато полл намери зад
   mockPending = true;
   await dq.pollOnce();
   await expect(p).resolves.toBe(true);
+});
+
+test('допълнителният лист „Цялостно разписване на процеси" влиза в опашката', async () => {
+  const bc = require('../src/services/basecamp');
+  const { execute } = require('../src/db/pool');
+  bc.getTodos.mockImplementation(async (_t, _a, _p, listId) => (Number(listId) === 10586059115
+    ? [{ id: 555, content: 'Бележка', description: '', app_url: 'u' }] : []));
+  await dq.pollOnce();
+  const ins = execute.mock.calls.find((c) => /INSERT INTO dev_tasks/.test(c[0]) && c[1][0] === 555);
+  expect(ins).toBeTruthy();
+  expect(ins[1][2]).toBe(10586059115);
+  expect(ins[1][3]).toBe('Цялостно разписване на процеси');
 });

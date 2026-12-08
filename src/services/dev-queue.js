@@ -3,7 +3,8 @@
 // Личният проект на Венци има отделен to-dos панел (settings: dev_queue_bc_project /
 // dev_queue_bc_todoset). Всяка отворена задача там влиза в опашката dev_tasks —
 // с изключение на листите от dev_queue_skip_lists (чисти записки, които Венци пълни
-// за себе си и после сам превръща в задача). Watcher скрипт на компютъра му тегли задачите през
+// за себе си и после сам превръща в задача). Плюс листите от dev_queue_extra_lists
+// (от други панели в същия проект — напр. „Цялостно разписване на процеси"). Watcher скрипт на компютъра му тегли задачите през
 // /api/dev-queue (secret header) и пуска headless Claude Code сесия с абонамента му.
 // Всички Basecamp write-ове (коментари) минават оттук, през бота ThePactAlerts —
 // watcher-ът никога не говори директно с Basecamp.
@@ -48,22 +49,30 @@ function initDevQueue() {
 // Листи в панела, които НЕ са опашка (Венци си трупа сурови записки там и после
 // сам ги превръща в задача). Настройка dev_queue_skip_lists = ID-та, разделени със запетая.
 const DEFAULT_SKIP_LISTS = [10216966758]; // „Записки - Венцислав Калчев - бизнес"
+// Листи ИЗВЪН панела-опашка, които също влизат в опашката (08.12.2026):
+// „Цялостно разписване на процеси" в отделния панел „Процеси" — записки за процесите,
+// които watcher-ът обработва в режим „процеси" (обобщение + база на PC-то, без код).
+const DEFAULT_EXTRA_LISTS = [10586059115];
 
 async function loadCfg() {
   const rows = await query(
-    "SELECT key, value FROM settings WHERE key IN ('dev_queue_enabled','dev_queue_bc_project','dev_queue_bc_todoset','dev_queue_stale_minutes','dev_queue_skip_lists')"
+    "SELECT key, value FROM settings WHERE key IN ('dev_queue_enabled','dev_queue_bc_project','dev_queue_bc_todoset','dev_queue_stale_minutes','dev_queue_skip_lists','dev_queue_extra_lists')"
   );
   const s = {};
   for (const r of rows) s[r.key] = r.value;
   const skip = s.dev_queue_skip_lists === undefined
     ? DEFAULT_SKIP_LISTS
     : String(s.dev_queue_skip_lists).split(',').map((x) => parseInt(x.trim())).filter(Boolean);
+  const extra = s.dev_queue_extra_lists === undefined
+    ? DEFAULT_EXTRA_LISTS
+    : String(s.dev_queue_extra_lists).split(',').map((x) => parseInt(x.trim())).filter(Boolean);
   return {
     enabled: s.dev_queue_enabled !== 'false', // default включено
     project: parseInt(s.dev_queue_bc_project) || 47742842,       // личният проект на Венци
     todoset: parseInt(s.dev_queue_bc_todoset) || 10095785275,    // to-dos панелът-опашка
     staleMinutes: parseInt(s.dev_queue_stale_minutes) || 240,    // заседнал running → ретрай
     skipLists: new Set(skip),                                    // листи само за четене от човек
+    extraLists: extra,                                           // листи от други панели в същия проект
   };
 }
 
@@ -115,6 +124,17 @@ function isBot(comment) {
 async function fetchOpenTodos(auth, cfg) {
   const lists = await bc.getTodoLists(auth.token, auth.account, cfg.project, cfg.todoset);
   const out = [];
+  // Допълнителни листи от други панели в същия проект. Изтрит/архивиран лист (404)
+  // се прескача — неговите чакащи задачи минават през индивидуалната проверка долу.
+  for (const id of cfg.extraLists || []) {
+    if (lists.some((l) => Number(l.id) === Number(id))) continue;
+    try {
+      const { json } = await bc.authedGet(`${bc.API_BASE}/${auth.account}/buckets/${cfg.project}/todolists/${id}.json`, auth.token);
+      if (json && json.id && json.status !== 'trashed') lists.push(json);
+    } catch (err) {
+      if (!String(err.message).includes('(404)')) throw err;
+    }
+  }
   for (const list of lists) {
     if (cfg.skipLists.has(Number(list.id))) continue; // лист само за записки — не е опашка
     const listName = list.title || list.name || '';
