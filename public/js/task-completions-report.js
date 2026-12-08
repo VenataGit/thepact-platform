@@ -52,7 +52,7 @@ function tcIsFullAdmin() {
 }
 
 async function renderTaskCompletionsReport(el) {
-  el.className = 'flush-top';
+  el.className = 'flush-top full-width'; // #pageContent иначе е max 1100px — кутията сама се спира на 1800px
   const mine = !currentUser || (currentUser.role !== 'admin' && currentUser.role !== 'mini_admin');
   if (!_tcState.from) Object.assign(_tcState, tcPreset('today'), { person: null, dept: null });
 
