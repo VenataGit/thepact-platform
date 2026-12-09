@@ -254,6 +254,8 @@ async function loadConfig() {
     hidden: Array.isArray(cfg.hidden) ? cfg.hidden.map(Number).filter(Boolean) : [],
     // Месечна цел по човек: { userId: брой задачи на месец } (Венци, 02.12.2026)
     targets: cfg.targets && typeof cfg.targets === 'object' ? cfg.targets : {},
+    // Наблюдатели: { userId: ['Production', …] } — виждат хората от тези отдели (Венци, 09.12.2026)
+    watchers: cfg.watchers && typeof cfg.watchers === 'object' ? cfg.watchers : {},
   };
 }
 
@@ -261,7 +263,7 @@ async function saveConfig(cfg) {
   await execute(
     `INSERT INTO settings (key, value, updated_at) VALUES ($1, $2, NOW())
      ON CONFLICT (key) DO UPDATE SET value = $2, updated_at = NOW()`,
-    [CONFIG_KEY, JSON.stringify({ deptMap: cfg.deptMap, hidden: cfg.hidden, targets: cfg.targets })]
+    [CONFIG_KEY, JSON.stringify({ deptMap: cfg.deptMap, hidden: cfg.hidden, targets: cfg.targets, watchers: cfg.watchers })]
   );
 }
 
@@ -344,15 +346,50 @@ async function whoMarked(cardId, title, meId) {
     .sort((a, b) => rank(a.department) - rank(b.department) || new Date(a.at) - new Date(b.at));
 }
 
+// Към всяка отметка — ДРУГИТЕ хора от СЪЩИЯ отдел, цъкнали „✓ Готово" по същата
+// задача (по номер на картата или по заглавие, както findMine), БЕЗ ограничение по
+// период: двама видеографи може да са цъкнали в различни седмици по едно видео.
+// САМО колеги от СЪЩИЯ отдел (Венци, 14.10.2026): „нормално е някой да е заснел
+// видеото преди то да стигне до монтаж" — разни отдели по едно видео не са
+// застъпване. Хора без отдел не се броят за „един отдел" помежду си.
+async function sameDeptOthers(rows, hidden, person) {
+  if (!rows.length) return [];
+  const cardIds = [...new Set(rows.map((r) => String(r.bc_card_id)))];
+  const keys = [...new Set(rows.map((r) => r.tkey).filter((k) => k && k.length >= 3))];
+  const related = await query(
+    `SELECT t.user_id, u.name, t.bc_card_id, t.occurred_at, ${TITLE_SQL} AS tkey
+       FROM task_completions t
+       JOIN users u ON u.id = t.user_id
+      WHERE t.bc_card_id = ANY($1::bigint[]) OR ${TITLE_SQL} = ANY($2::text[])`,
+    [cardIds, keys]
+  );
+  return rows.map((r) => {
+    const me = person(r.user_id, r.name);
+    if (me.department === NO_DEPT) return [];
+    const seen = new Set([r.user_id]);
+    return related
+      .filter((o) => !hidden.has(o.user_id)
+        && (String(o.bc_card_id) === String(r.bc_card_id) || (r.tkey && r.tkey.length >= 3 && o.tkey === r.tkey)))
+      .sort((a, b) => new Date(a.occurred_at) - new Date(b.occurred_at))
+      .filter((o) => (seen.has(o.user_id) ? false : seen.add(o.user_id)))
+      .map((o) => Object.assign({ user_id: o.user_id, occurred_at: o.occurred_at }, person(o.user_id, o.name)))
+      .filter((o) => o.department === me.department);
+  });
+}
+
+// Колко „видеа“ носи една отметка (вариант А, Венци 09.12.2026): видеото е 1 за всеки
+// отдел; ако N души от ЕДИН отдел са го отбелязали, всеки получава 1/N. КП карта =
+// толкова видеа, колкото са разписани в нея (и те се делят, ако са двама криейтъри).
+function creditOf(row, others) {
+  return (row.videos || 1) / (1 + others.length);
+}
+const round1 = (x) => Math.round(x * 10) / 10;
+
 // GET /api/task-completions/report?from=YYYY-MM-DD&to=YYYY-MM-DD — класация по
 // човек (+ позиция и отдел) за периода и списъкът с отметките.
-// Админ и мини админ виждат всички; всеки друг — САМО своите (Венци, 13.10.2026:
-// „всеки да може да си следи колко видеа е направил... да вижда само неговите").
-//
-// „Кой още от отдела е работил" (вариант 2 от демото, избран от Венци): към всяка
-// отметка се връщат ДРУГИТЕ хора от СЪЩИЯ отдел, цъкнали „✓ Готово" по същата
-// задача — по номер на картата или по заглавие (както findMine), БЕЗ ограничение по
-// период: двама монтажисти може да са цъкнали в различни седмици по едно видео.
+// Админ и мини админ виждат всички. Наблюдател на отдел (⚙ Настройки → Наблюдатели,
+// Венци 09.12.2026) вижда своите + хората от наблюдаваните отдели. Всеки друг — САМО
+// своите (Венци, 13.10.2026).
 router.get('/report', requireAuth, async (req, res) => {
   try {
     await ensureSchema();
@@ -362,24 +399,21 @@ router.get('/report', requireAuth, async (req, res) => {
       return res.status(400).json({ error: 'from/to параметри са задължителни (YYYY-MM-DD)' });
     }
     const seeAll = req.user.role === 'admin' || req.user.role === 'mini_admin';
-    // $3 = NULL → всички; иначе само редовете на логнатия човек.
-    const onlyUser = seeAll ? null : req.user.userId;
-
-    const [cfg, positions, rows] = await Promise.all([
-      loadConfig(),
-      userPositions(),
-      query(
-        `SELECT t.user_id, u.name, t.bc_card_id, t.title, t.url, t.occurred_at, t.videos, ${TITLE_SQL} AS tkey
-           FROM task_completions t
-           JOIN users u ON u.id = t.user_id
-          WHERE t.occurred_at >= $1::date AND t.occurred_at < $2::date + interval '1 day'
-            AND ($3::int IS NULL OR t.user_id = $3::int)
-          ORDER BY t.occurred_at DESC`,
-        [from, to, onlyUser]
-      ),
-    ]);
+    const meId = req.user.userId;
+    const [cfg, positions] = await Promise.all([loadConfig(), userPositions()]);
+    const watched = seeAll ? [] : (cfg.watchers[meId] || []).filter((d) => DEPARTMENTS.includes(d));
+    // $3 = NULL → всички (после се филтрира по отдел); иначе само редовете на логнатия човек.
+    const onlyUser = seeAll || watched.length ? null : meId;
+    const rows = await query(
+      `SELECT t.user_id, u.name, t.bc_card_id, t.title, t.url, t.occurred_at, t.videos, ${TITLE_SQL} AS tkey
+         FROM task_completions t
+         JOIN users u ON u.id = t.user_id
+        WHERE t.occurred_at >= $1::date AND t.occurred_at < $2::date + interval '1 day'
+          AND ($3::int IS NULL OR t.user_id = $3::int)
+        ORDER BY t.occurred_at DESC`,
+      [from, to, onlyUser]
+    );
     const hidden = new Set(cfg.hidden);
-    const items = rows.filter((r) => !hidden.has(r.user_id));
 
     const person = (userId, fallbackName) => {
       const p = positions.get(userId) || {};
@@ -389,21 +423,13 @@ router.get('/report', requireAuth, async (req, res) => {
         department: deptOfPosition(cfg, p.position_id, p.position_name),
       };
     };
-
-    // Всички отметки (от всякакъв период) по същите задачи — за „кой още".
-    const cardIds = [...new Set(items.map((r) => String(r.bc_card_id)))];
-    const keys = [...new Set(items.map((r) => r.tkey).filter((k) => k && k.length >= 3))];
-    const related = items.length ? await query(
-      `SELECT t.user_id, u.name, t.bc_card_id, t.occurred_at, ${TITLE_SQL} AS tkey
-         FROM task_completions t
-         JOIN users u ON u.id = t.user_id
-        WHERE t.bc_card_id = ANY($1::bigint[]) OR ${TITLE_SQL} = ANY($2::text[])`,
-      [cardIds, keys]
-    ) : [];
+    const canSee = (userId) => !hidden.has(userId)
+      && (seeAll || userId === meId || watched.includes(person(userId).department));
+    const items = rows.filter((r) => canSee(r.user_id));
+    const othersOf = await sameDeptOthers(items, hidden, person);
 
     // Една и съща задача, цъкната от няколко души (или от няколко отдела) = ЕДНА
-    // готова задача (Венци, 23.11.2026: „да изважда само истинските готови задачи, а
-    // не общия сбор от всеки служител"). Групиране по номер на картата ИЛИ по
+    // готова задача (Венци, 23.11.2026). Групиране по номер на картата ИЛИ по
     // заглавие (както „кой още") — карта, преместена в друг отдел, е с нов номер.
     const parent = items.map((_, i) => i);
     const root = (i) => (parent[i] === i ? i : (parent[i] = root(parent[i])));
@@ -417,42 +443,33 @@ router.get('/report', requireAuth, async (req, res) => {
 
     const byUser = new Map();
     const outItems = items.map((r, i) => {
-      const seen = new Set([r.user_id]);
       const me = person(r.user_id, r.name);
-      // САМО колеги от СЪЩИЯ отдел (Венци, 14.10.2026): „нормално е някой да е заснел
-      // видеото преди то да стигне до монтаж" — разни отдели по едно видео не са
-      // застъпване; интересно е, когато двама монтажисти / двама видеографи / двама
-      // контент криейтъри / двама акаунти са цъкнали по една задача. Хора без отдел
-      // не се броят за „един отдел" помежду си.
-      const others = me.department === NO_DEPT ? [] : related
-        .filter((o) => !hidden.has(o.user_id)
-          && (String(o.bc_card_id) === String(r.bc_card_id) || (r.tkey && r.tkey.length >= 3 && o.tkey === r.tkey)))
-        .sort((a, b) => new Date(a.occurred_at) - new Date(b.occurred_at))
-        .filter((o) => (seen.has(o.user_id) ? false : seen.add(o.user_id)))
-        .map((o) => Object.assign({ user_id: o.user_id, occurred_at: o.occurred_at }, person(o.user_id, o.name)))
-        .filter((o) => o.department === me.department);
-
-      const b = byUser.get(r.user_id) || Object.assign({ user_id: r.user_id, count: 0, team_count: 0 }, me);
-      b.count += r.videos || 1; // КП карта = толкова задачи, колкото видеа има разписани
+      const others = othersOf[i];
+      const credit = creditOf(r, others);
+      const b = byUser.get(r.user_id) || Object.assign({ user_id: r.user_id, count: 0, credit: 0, team_count: 0 }, me);
+      b.count += r.videos || 1; // отметки (КП карта = толкова, колкото видеа има разписани)
+      b.credit += credit;
       if (others.length) b.team_count += 1;
       byUser.set(r.user_id, b);
-
-      return Object.assign({ user_id: r.user_id, task: root(i), videos: r.videos || null, title: r.title, url: r.url, occurred_at: r.occurred_at, others }, me);
+      return Object.assign({ user_id: r.user_id, task: root(i), videos: r.videos || null, credit: round1(credit),
+        title: r.title, url: r.url, occurred_at: r.occurred_at, others }, me);
     });
+    byUser.forEach((b) => { b.credit = round1(b.credit); });
 
-    // Месечна цел (Венци, 02.12.2026): колко задачи трябва да прави всеки на месец и
-    // колко % е изпълнил. Броят се отметките му от 1-во число на месеца на „до“ до
-    // „до“ включително — независимо от избрания период (целта е месечна).
+    // Месечна цел (Венци, 02.12.2026): колко видеа трябва да прави всеки на месец и
+    // колко % е изпълнил. Броят се видеата му (с разделянето 1/N) от 1-во число на
+    // месеца на „до“ до „до“ включително — независимо от избрания период.
     const monthFrom = to.slice(0, 7) + '-01';
-    const targetIds = Object.keys(cfg.targets).map(Number)
-      .filter((id) => cfg.targets[id] > 0 && !hidden.has(id) && (!onlyUser || id === onlyUser));
-    const monthCounts = targetIds.length ? await query(
-      `SELECT user_id, SUM(COALESCE(videos, 1))::int AS n FROM task_completions
-        WHERE user_id = ANY($1::int[]) AND occurred_at >= $2::date AND occurred_at < $3::date + interval '1 day'
-        GROUP BY user_id`,
+    const targetIds = Object.keys(cfg.targets).map(Number).filter((id) => cfg.targets[id] > 0 && canSee(id));
+    const monthRows = targetIds.length ? await query(
+      `SELECT t.user_id, u.name, t.bc_card_id, t.videos, ${TITLE_SQL} AS tkey
+         FROM task_completions t JOIN users u ON u.id = t.user_id
+        WHERE t.user_id = ANY($1::int[]) AND t.occurred_at >= $2::date AND t.occurred_at < $3::date + interval '1 day'`,
       [targetIds, monthFrom, to]
     ) : [];
-    const doneOf = new Map(monthCounts.map((c) => [c.user_id, c.n]));
+    const monthOthers = await sameDeptOthers(monthRows, hidden, person);
+    const doneOf = new Map();
+    monthRows.forEach((r, i) => doneOf.set(r.user_id, (doneOf.get(r.user_id) || 0) + creditOf(r, monthOthers[i])));
     // Отсъствия (отпуска, болничен…; Венци, 03.12.2026): целта се смята спрямо
     // работните дни, в които човекът реално е бил на работа през месеца.
     const monthTo = monthEnd(monthFrom);
@@ -468,15 +485,15 @@ router.get('/report', requireAuth, async (req, res) => {
       const target = workDays ? Math.round(base * Math.max(workDays - absent, 0) / workDays) : base;
       return {
         user_id: id, name: person(id).name, department: person(id).department,
-        target, base_target: base, absent_days: absent, work_days: workDays, done: doneOf.get(id) || 0,
+        target, base_target: base, absent_days: absent, work_days: workDays, done: round1(doneOf.get(id) || 0),
       };
     }).sort((a, b) => (b.target ? b.done / b.target : 0) - (a.target ? a.done / a.target : 0));
 
     res.json({
-      from, to, mine: !seeAll,
+      from, to, mine: !seeAll && !watched.length, watched,
       month: { from: monthFrom, to, work_days: workDays, goals },
-      departments: DEPARTMENTS,
-      byUser: [...byUser.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'bg')),
+      departments: seeAll ? DEPARTMENTS : watched,
+      byUser: [...byUser.values()].sort((a, b) => b.credit - a.credit || a.name.localeCompare(b.name, 'bg')),
       items: outItems,
     });
   } catch (err) {
@@ -508,13 +525,32 @@ router.get('/settings', requireAuth, requireAdmin, async (req, res) => {
         has_bc_person: !!p.bc_person_id,
         hidden: cfg.hidden.includes(p.user_id),
         target: Number(cfg.targets[p.user_id]) || 0,
+        watches: (cfg.watchers[p.user_id] || []).filter((d) => DEPARTMENTS.includes(d)),
         total: countOf.get(p.user_id) || 0,
       }))
       .sort((a, b) => (b.active - a.active) || a.name.localeCompare(b.name, 'bg'));
+
+    // Капацитет по отдел (Венци, 09.12.2026): сборът от месечните цели на хората в
+    // отдела срещу нужното — всеки активен клиент от КП-Автоматизация (без пауза) иска
+    // videos_per_month видеа, и всяко видео минава през всеки отдел.
+    const clients = await query(
+      `SELECT name, videos_per_month FROM kp_clients
+        WHERE active = TRUE AND COALESCE(paused, FALSE) = FALSE ORDER BY name`
+    ).catch(() => []);
+    const demand = clients.reduce((x, c) => x + (Number(c.videos_per_month) || 0), 0);
+    const capacity = DEPARTMENTS.map((d) => {
+      const inDept = people.filter((p) => p.active && !p.hidden && p.department === d);
+      const cap = inDept.reduce((x, p) => x + p.target, 0);
+      return { department: d, capacity: cap, demand, diff: cap - demand,
+        people: inDept.filter((p) => p.target).map((p) => ({ name: p.name, target: p.target })),
+        without_target: inDept.filter((p) => !p.target).map((p) => p.name) };
+    });
+
     res.json({
       departments: DEPARTMENTS,
       positions: posList.map((p) => ({ id: p.id, name: p.name, department: deptOfPosition(cfg, p.id, p.name) })),
       people,
+      capacity: { demand, clients: clients.map((c) => ({ name: c.name, videos: Number(c.videos_per_month) || 0 })), departments: capacity },
     });
   } catch (err) {
     console.error('[task-completions settings]', err.message);
@@ -573,6 +609,13 @@ router.put('/settings/people/:userId', requireAuth, requireAdmin, async (req, re
       }
       const cfg = await loadConfig();
       if (n > 0) cfg.targets[userId] = n; else delete cfg.targets[userId]; // 0/празно = без цел
+      await saveConfig(cfg);
+    }
+
+    if (Object.prototype.hasOwnProperty.call(body, 'watches')) {
+      const list = (Array.isArray(body.watches) ? body.watches : []).filter((d) => DEPARTMENTS.includes(d));
+      const cfg = await loadConfig();
+      if (list.length) cfg.watchers[userId] = [...new Set(list)]; else delete cfg.watchers[userId];
       await saveConfig(cfg);
     }
 

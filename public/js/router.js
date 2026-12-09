@@ -79,7 +79,7 @@ function router() {
     case 'board-logic': return renderBoardLogic(el);
     case 'time-report': return renderTimeReport(el);
     case 'client-report': return renderClientReport(el);
-    case 'task-completions': return renderTaskCompletionsReport(el);
+    case 'task-completions': return parts[1] === 'settings' ? renderTcSettings(el) : renderTaskCompletionsReport(el);
     case 'overtime':
       // Overtime засега е само за видеографите (+ собственика) — Венци, 19.11.2026.
       if (currentUser && !canSeeOvertime()) { location.hash = '#/dashboard'; return; }
