@@ -402,8 +402,8 @@ async function renderTcSettings(el) {
       cap.clients.length + ' клиента, ' + cap.demand + ' видеа/месец. Всяко видео минава през всеки отдел. ' +
       'Капацитет = сборът от месечните цели на хората в отдела (задават се долу, в „Хора“).</p>' +
     '<table class="admin-table tr-table"><thead><tr><th>Отдел</th><th>Капацитет</th><th>Нужно</th><th>Разлика</th><th>Хора (цел)</th><th>Без цел</th></tr></thead><tbody>' +
-    cap.departments.map((d) => '<tr><td><b>' + esc(d.department) + '</b></td><td>' + d.capacity + '</td><td>' + d.demand + '</td>' +
-      '<td><b style="color:' + (d.diff >= 0 ? '#2e9e5b' : '#e5534b') + '">' + (d.diff >= 0 ? '+' + d.diff + ' свободни' : d.diff + ' не достигат') + '</b></td>' +
+    cap.departments.map((d) => '<tr><td><b>' + esc(d.department) + '</b></td><td>' + d.capacity + '</td><td>' + (d.demand == null ? '<span class="tr-dim" title="За добавените отдели още няма източник за „нужно“">—</span>' : d.demand) + '</td>' +
+      '<td>' + (d.diff == null ? '<span class="tr-dim">—</span>' : '<b style="color:' + (d.diff >= 0 ? '#2e9e5b' : '#e5534b') + '">' + (d.diff >= 0 ? '+' + d.diff + ' свободни' : d.diff + ' не достигат') + '</b>') + '</td>' +
       '<td>' + (d.people.map((p) => esc(p.name) + ' (' + p.target + ')').join(', ') || '<span class="tr-dim">—</span>') + '</td>' +
       '<td class="tr-dim">' + (d.without_target.map(esc).join(', ') || '—') + '</td></tr>').join('') +
     '</tbody></table>' +
@@ -440,10 +440,37 @@ async function renderTcSettings(el) {
         '</tbody></table>'
       : '<div class="tr-empty">Няма въведени отсъствия.</div>') + '</div>' +
 
+    '<div class="tr-box"><h3>Отдели</h3>' +
+    '<p class="tr-dim">Основните 4 са фиксирани. Нов отдел (напр. Static Design, Ad Campaigns) се добавя тук и веднага се появява в „Позиции → отдел“, във филтъра на отчета, в „Наблюдава отдел“ и в капацитета.</p>' +
+    '<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:10px">' +
+      s.departments.map((d) => '<span class="tr-filterchip">' + esc(d) + ((s.base_departments || []).includes(d)
+        ? ' <span class="tr-dim" style="font-size:11px">основен</span>'
+        : ' <a href="#" data-dept-del="' + esc(d) + '" title="Изтрий отдела">✕</a>') + '</span>').join('') +
+    '</div>' +
+    '<div style="display:flex;gap:6px;align-items:center"><input type="text" id="tcDeptName" placeholder="Име на нов отдел" maxlength="60" style="width:220px">' +
+      '<button class="tr-apply" id="tcDeptAdd">+ Добави отдел</button></div></div>' +
+
     '<div class="tr-box"><h3>Позиции → отдел</h3>' +
+    '<p class="tr-dim">Позициите са същите като в Настройки → Екип и роли (една обща таблица). Нова позиция, добавена тук, се появява и там.</p>' +
     '<table class="admin-table tr-table"><thead><tr><th>Позиция</th><th>Отдел в отчета</th></tr></thead><tbody>' +
     s.positions.map((p) => '<tr><td>' + esc(p.name) + '</td><td><select class="tc-sel" data-pos="' + p.id + '">' + deptOpts(p.department) + '</select></td></tr>').join('') +
-    '</tbody></table></div>';
+    '</tbody></table>' +
+    '<div style="display:flex;gap:6px;align-items:center;margin-top:10px"><input type="text" id="tcPosName" placeholder="Име на нова позиция (напр. Дизайнер)" maxlength="100" style="width:260px">' +
+      '<button class="tr-apply" id="tcPosAdd">+ Добави позиция</button></div></div>' +
+
+    '<div class="tr-box"><h3>ℹ Как работи</h3><div class="tr-dim" style="line-height:1.6">' +
+    '<p><b>Позиции</b> — длъжностите (Видеограф, Монтажист, Контент криейтър…). Пазят се в една таблица с Настройки → Екип и роли. ' +
+      'На всеки човек позицията се задава в „Хора“ тук или в Екип и роли — едно и също поле.</p>' +
+    '<p><b>Отдели</b> — групите в отчета. Всяка позиция се закача към един отдел в „Позиции → отдел“; човекът е в отдела на позицията си. ' +
+      'Позиция без отдел = „(без отдел)“ — човекът се вижда в отчета, но не се дели с никого.</p>' +
+    '<p><b>Нов човек на нова длъжност</b> (напр. дизайнер): 1) „+ Добави отдел“ → Static Design; 2) „+ Добави позиция“ → Дизайнер; ' +
+      '3) в „Позиции → отдел“ закачи Дизайнер към Static Design; 4) в „Хора“ избери позиция Дизайнер на човека и му сложи цел.</p>' +
+    '<p><b>Броене</b> — всяко „✓ Готово“ от разширението е една отметка. КП карта носи толкова видеа, колкото са разписани в нея. ' +
+      'Ако N души от един и същ отдел са отбелязали една задача, всеки получава 1/N. Различни отдели по едно видео не се делят.</p>' +
+    '<p><b>Месечна цел</b> — в самостоятелни видеа; намалява се с отсъствията спрямо работните дни. <b>Капацитет</b> = сборът от целите в отдела срещу видеата на месец на активните клиенти в КП-Автоматизация. ' +
+      'За добавените отдели „нужно“ още няма източник.</p>' +
+    '<p><b>Видимост</b> — админът вижда всички; „Наблюдава отдел“ дава на човек да вижда хората от тези отдели; всички останали виждат само себе си. „В отчета“ = скрий/покажи човек.</p>' +
+    '</div></div>';
 
   const saved = async (fn) => {
     try {
@@ -456,6 +483,18 @@ async function renderTcSettings(el) {
       if (typeof showToast === 'function') showToast(e.message, 'error', 4000);
     }
   };
+  document.getElementById('tcDeptAdd').addEventListener('click', () => saved(() =>
+    tcApi('POST', '/api/task-completions/settings/departments', { name: document.getElementById('tcDeptName').value })));
+  body.querySelectorAll('[data-dept-del]').forEach((a) => a.addEventListener('click', (ev) => {
+    ev.preventDefault();
+    if (!confirm('Да изтрия ли отдел „' + a.dataset.deptDel + '“? Позициите към него стават „без отдел“.')) return;
+    saved(() => tcApi('DELETE', '/api/task-completions/settings/departments/' + encodeURIComponent(a.dataset.deptDel)));
+  }));
+  document.getElementById('tcPosAdd').addEventListener('click', () => {
+    const name = document.getElementById('tcPosName').value.trim();
+    if (!name) { if (typeof showToast === 'function') showToast('Въведи име на позицията.', 'error', 3000); return; }
+    saved(() => tcApi('POST', '/api/positions', { name }));
+  });
   body.querySelectorAll('[data-pos]').forEach((sel) => sel.addEventListener('change', () => saved(() =>
     tcApi('PUT', '/api/task-completions/settings/positions/' + sel.dataset.pos, { department: sel.value }))));
   body.querySelectorAll('[data-person]').forEach((sel) => sel.addEventListener('change', () => saved(() =>

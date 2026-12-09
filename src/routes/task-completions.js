@@ -256,20 +256,28 @@ async function loadConfig() {
     targets: cfg.targets && typeof cfg.targets === 'object' ? cfg.targets : {},
     // Наблюдатели: { userId: ['Production', …] } — виждат хората от тези отдели (Венци, 09.12.2026)
     watchers: cfg.watchers && typeof cfg.watchers === 'object' ? cfg.watchers : {},
+    // Допълнителни отдели, добавени от админа (Венци, 09.12.2026: Static Design, Ad Campaigns…)
+    extraDepts: Array.isArray(cfg.extraDepts) ? cfg.extraDepts.filter((d) => typeof d === 'string' && d.trim()) : [],
   };
+}
+
+// Основните 4 отдела + добавените от ⚙ Настройки → Отдели.
+function allDepts(cfg) {
+  return DEPARTMENTS.concat(cfg.extraDepts.filter((d) => !DEPARTMENTS.includes(d)));
 }
 
 async function saveConfig(cfg) {
   await execute(
     `INSERT INTO settings (key, value, updated_at) VALUES ($1, $2, NOW())
      ON CONFLICT (key) DO UPDATE SET value = $2, updated_at = NOW()`,
-    [CONFIG_KEY, JSON.stringify({ deptMap: cfg.deptMap, hidden: cfg.hidden, targets: cfg.targets, watchers: cfg.watchers })]
+    [CONFIG_KEY, JSON.stringify({ deptMap: cfg.deptMap, hidden: cfg.hidden, targets: cfg.targets, watchers: cfg.watchers, extraDepts: cfg.extraDepts })]
   );
 }
 
 function deptOfPosition(cfg, positionId, positionName) {
   if (positionId && Object.prototype.hasOwnProperty.call(cfg.deptMap, String(positionId))) {
-    return cfg.deptMap[String(positionId)] || NO_DEPT;
+    const d = cfg.deptMap[String(positionId)];
+    return d && allDepts(cfg).includes(d) ? d : NO_DEPT; // изтрит отдел → без отдел
   }
   return DEFAULT_DEPT_BY_NAME[String(positionName || '').trim().toLowerCase()] || NO_DEPT;
 }
@@ -334,7 +342,7 @@ async function whoMarked(cardId, title, meId) {
     ),
   ]);
   const hidden = new Set(cfg.hidden);
-  const rank = (d) => (DEPARTMENTS.indexOf(d) + 1) || 99;
+  const rank = (d) => (allDepts(cfg).indexOf(d) + 1) || 99;
   return rows
     .filter((r) => !hidden.has(r.user_id) || r.user_id === meId)
     .map((r) => {
@@ -401,7 +409,7 @@ router.get('/report', requireAuth, async (req, res) => {
     const seeAll = req.user.role === 'admin' || req.user.role === 'mini_admin';
     const meId = req.user.userId;
     const [cfg, positions] = await Promise.all([loadConfig(), userPositions()]);
-    const watched = seeAll ? [] : (cfg.watchers[meId] || []).filter((d) => DEPARTMENTS.includes(d));
+    const watched = seeAll ? [] : (cfg.watchers[meId] || []).filter((d) => allDepts(cfg).includes(d));
     // $3 = NULL → всички (после се филтрира по отдел); иначе само редовете на логнатия човек.
     const onlyUser = seeAll || watched.length ? null : meId;
     const rows = await query(
@@ -492,7 +500,7 @@ router.get('/report', requireAuth, async (req, res) => {
     res.json({
       from, to, mine: !seeAll && !watched.length, watched,
       month: { from: monthFrom, to, work_days: workDays, goals },
-      departments: seeAll ? DEPARTMENTS : watched,
+      departments: seeAll ? allDepts(cfg) : watched,
       byUser: [...byUser.values()].sort((a, b) => b.credit - a.credit || a.name.localeCompare(b.name, 'bg')),
       items: outItems,
     });
@@ -525,7 +533,7 @@ router.get('/settings', requireAuth, requireAdmin, async (req, res) => {
         has_bc_person: !!p.bc_person_id,
         hidden: cfg.hidden.includes(p.user_id),
         target: Number(cfg.targets[p.user_id]) || 0,
-        watches: (cfg.watchers[p.user_id] || []).filter((d) => DEPARTMENTS.includes(d)),
+        watches: (cfg.watchers[p.user_id] || []).filter((d) => allDepts(cfg).includes(d)),
         total: countOf.get(p.user_id) || 0,
       }))
       .sort((a, b) => (b.active - a.active) || a.name.localeCompare(b.name, 'bg'));
@@ -538,16 +546,20 @@ router.get('/settings', requireAuth, requireAdmin, async (req, res) => {
         WHERE active = TRUE AND COALESCE(paused, FALSE) = FALSE ORDER BY name`
     ).catch(() => []);
     const demand = clients.reduce((x, c) => x + (Number(c.videos_per_month) || 0), 0);
-    const capacity = DEPARTMENTS.map((d) => {
+    // Нужното (видеа от КП) важи само за 4-те видео отдела; добавените (Static Design,
+    // Ad Campaigns…) нямат още източник за „нужно“ — показва се само капацитетът им.
+    const capacity = allDepts(cfg).map((d) => {
       const inDept = people.filter((p) => p.active && !p.hidden && p.department === d);
       const cap = inDept.reduce((x, p) => x + p.target, 0);
-      return { department: d, capacity: cap, demand, diff: cap - demand,
+      const need = DEPARTMENTS.includes(d) ? demand : null;
+      return { department: d, capacity: cap, demand: need, diff: need == null ? null : cap - need, custom: !DEPARTMENTS.includes(d),
         people: inDept.filter((p) => p.target).map((p) => ({ name: p.name, target: p.target })),
         without_target: inDept.filter((p) => !p.target).map((p) => p.name) };
     });
 
     res.json({
-      departments: DEPARTMENTS,
+      departments: allDepts(cfg),
+      base_departments: DEPARTMENTS,
       positions: posList.map((p) => ({ id: p.id, name: p.name, department: deptOfPosition(cfg, p.id, p.name) })),
       people,
       capacity: { demand, clients: clients.map((c) => ({ name: c.name, videos: Number(c.videos_per_month) || 0 })), departments: capacity },
@@ -564,11 +576,11 @@ router.put('/settings/positions/:id', requireAuth, requireAdmin, async (req, res
     const id = parseInt(req.params.id, 10);
     const dept = String((req.body && req.body.department) || '');
     if (!id) return res.status(400).json({ error: 'Невалидна позиция.' });
-    if (dept && !DEPARTMENTS.includes(dept)) return res.status(400).json({ error: 'Невалиден отдел.' });
+    const cfg = await loadConfig();
+    if (dept && !allDepts(cfg).includes(dept)) return res.status(400).json({ error: 'Невалиден отдел.' });
     if (!await queryOne('SELECT id FROM positions WHERE id = $1', [id])) {
       return res.status(404).json({ error: 'Позицията не съществува.' });
     }
-    const cfg = await loadConfig();
     cfg.deptMap[String(id)] = dept; // '' = изрично „без отдел"
     await saveConfig(cfg);
     res.json({ ok: true });
@@ -613,8 +625,8 @@ router.put('/settings/people/:userId', requireAuth, requireAdmin, async (req, re
     }
 
     if (Object.prototype.hasOwnProperty.call(body, 'watches')) {
-      const list = (Array.isArray(body.watches) ? body.watches : []).filter((d) => DEPARTMENTS.includes(d));
       const cfg = await loadConfig();
+      const list = (Array.isArray(body.watches) ? body.watches : []).filter((d) => allDepts(cfg).includes(d));
       if (list.length) cfg.watchers[userId] = [...new Set(list)]; else delete cfg.watchers[userId];
       await saveConfig(cfg);
     }
@@ -629,6 +641,43 @@ router.put('/settings/people/:userId', requireAuth, requireAdmin, async (req, re
     res.json({ ok: true });
   } catch (err) {
     console.error('[task-completions settings/people]', err.message);
+    res.status(500).json({ error: 'Вътрешна грешка' });
+  }
+});
+
+// ---------- Отдели (само админ) ----------
+// POST /api/task-completions/settings/departments { name } — нов отдел (напр. Static Design).
+router.post('/settings/departments', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const name = String((req.body && req.body.name) || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+    if (!name) return res.status(400).json({ error: 'Въведи име на отдела.' });
+    if (name === NO_DEPT) return res.status(400).json({ error: 'Невалидно име.' });
+    const cfg = await loadConfig();
+    if (allDepts(cfg).some((d) => d.toLowerCase() === name.toLowerCase())) {
+      return res.status(409).json({ error: 'Такъв отдел вече има.' });
+    }
+    cfg.extraDepts.push(name);
+    await saveConfig(cfg);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('[task-completions departments add]', err.message);
+    res.status(500).json({ error: 'Вътрешна грешка' });
+  }
+});
+
+// DELETE /api/task-completions/settings/departments/:name — само добавен отдел; основните 4 не се трият.
+// Позициите, закачени към него, стават „без отдел“ (deptOfPosition), наблюдателите го губят.
+router.delete('/settings/departments/:name', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const name = String(req.params.name || '');
+    if (DEPARTMENTS.includes(name)) return res.status(400).json({ error: 'Основните отдели не се трият.' });
+    const cfg = await loadConfig();
+    if (!cfg.extraDepts.includes(name)) return res.status(404).json({ error: 'Няма такъв отдел.' });
+    cfg.extraDepts = cfg.extraDepts.filter((d) => d !== name);
+    await saveConfig(cfg);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('[task-completions departments delete]', err.message);
     res.status(500).json({ error: 'Вътрешна грешка' });
   }
 });
