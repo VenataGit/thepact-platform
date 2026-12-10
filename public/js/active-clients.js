@@ -38,6 +38,8 @@ const AC_COLS = [
   ['name', 'Клиент'], ['status', 'Статус'], ['videos_per_month', 'Видеа/мес.'],
   ['ads_per_month', 'Реклами/мес.'], ['static_posts_per_month', 'Статични/мес.'],
   ['publish_interval_days', 'Качване'], ['server_folder', 'Папки на сървъра'],
+  // 10.12.2026 (11): кога за последно е пипан клиентът — да се вижда при кого има нещо ново.
+  ['updated_at', 'Последна промяна'],
 ];
 
 let _ac = { clients: [], canEdit: false, isAdmin: false, q: '', sort: 'name', dir: 1, showPaused: false, showArchived: false };
@@ -105,6 +107,7 @@ function acRenderList(box) {
         <td>${num(c.static_posts_per_month)}</td>
         <td>${c.publish_interval_days == null ? '—' : 'през ' + c.publish_interval_days + ' дни'}${c.publish_notes ? '<div class="tr-dim ac-clip">' + esc(c.publish_notes) + '</div>' : ''}</td>
         <td><code>${esc(c.server_folder) || '—'}</code></td>
+        <td class="ac-date">${c.updated_at ? new Date(c.updated_at).toLocaleDateString('bg-BG') : '—'}</td>
         ${restore ? `<td><button class="tr-csv ac-restore" data-id="${c.id}" title="Обратно сред активните">↩ Върни</button></td>` : ''}
       </tr>`).join('') : '<tr><td colspan="' + (AC_COLS.length + (restore ? 1 : 0)) + '" class="tr-empty">Няма клиенти.</td></tr>'}</tbody>
     </table></div>`;
@@ -119,7 +122,7 @@ function acRenderList(box) {
       <button class="tr-csv ac-toggle" data-t="showArchived">${_ac.showArchived ? '▾' : '▸'} 🗄 Архив (${archived.length})</button>
       ${_ac.showArchived ? table(archived, _ac.canEdit) : ''}`;
     document.querySelectorAll('#acBody th.ac-sort').forEach((th) => {
-      th.onclick = () => { const k = th.dataset.k; _ac.dir = _ac.sort === k ? -_ac.dir : 1; _ac.sort = k; rows(); };
+      th.onclick = () => { const k = th.dataset.k; _ac.dir = _ac.sort === k ? -_ac.dir : (k === 'updated_at' ? -1 : 1); _ac.sort = k; rows(); }; // датата — първо най-новите
     });
     document.querySelectorAll('#acBody .ac-toggle').forEach((b) => {
       b.onclick = () => { _ac[b.dataset.t] = !_ac[b.dataset.t]; rows(); };

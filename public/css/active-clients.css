@@ -38,3 +38,4 @@
 .ac-link--empty { color: var(--text-dim, #9aa7ad); }
 .ac-open { color: #6fc39a; margin-left: 6px; text-decoration: none; }
 .ac-open:hover { text-decoration: underline; }
+.ac-date { white-space: nowrap; }
