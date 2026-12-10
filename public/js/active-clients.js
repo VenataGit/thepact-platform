@@ -8,7 +8,9 @@
 //  #/active-clients/access   — 🔒 кой може да редактира (само пълен админ)
 // Правата се решават на сървъра (/api/active-clients → canEdit, isAdmin).
 
-const AC_STATUS = { active: '🟢 Активен', paused: '⏸ На пауза' };
+// 10.12.2026 (3): „Архивиран“ — с тях вече не работим (не е пауза за месец-два). Не се трият,
+// не се виждат сред паузираните, връщат се с „↩ Върни“.
+const AC_STATUS = { active: '🟢 Активен', paused: '⏸ На пауза', archived: '🗄 Архивиран' };
 // 10.12.2026 (2): числа и за реклами / статични постове (като видеата) + бележка как точно
 // се качва (напр. Altea: видео, празен ден, снимка, празен ден…). Формата е по секции.
 const AC_FIELDS = {
@@ -34,7 +36,7 @@ const AC_COLS = [
   ['publish_interval_days', 'Качване'], ['server_folder', 'Папка на сървъра'],
 ];
 
-let _ac = { clients: [], canEdit: false, isAdmin: false, q: '', sort: 'name', dir: 1 };
+let _ac = { clients: [], canEdit: false, isAdmin: false, q: '', sort: 'name', dir: 1, showPaused: false, showArchived: false };
 
 async function acLoad() {
   const r = await fetch('/api/active-clients');
@@ -62,12 +64,14 @@ async function renderActiveClients(el, sub) {
   acRenderList(box);
 }
 
+// 10.12.2026 (3): горе са само активните — сортирането подрежда само тях. Паузираните и
+// архивираните са в отделни таблици най-долу, скрити зад бутон (Венци).
 function acRenderList(box) {
-  const active = _ac.clients.filter((c) => c.status === 'active').length;
+  const count = (st) => _ac.clients.filter((c) => c.status === st).length;
   box.innerHTML = `
     <div class="tr-head">
       <h2>Активни клиенти</h2>
-      <span class="tr-dim">${active} активни · ${_ac.clients.length - active} на пауза</span>
+      <span class="tr-dim">${count('active')} активни · ${count('paused')} на пауза · ${count('archived')} в архива</span>
       <input type="search" id="acSearch" class="ac-search" placeholder="Търси…" value="${esc(_ac.q)}">
       <div class="ac-actions">
         ${_ac.canEdit ? '<a class="tr-apply ac-btn" href="#/active-clients/new">＋ Нов клиент</a>' : ''}
@@ -76,29 +80,20 @@ function acRenderList(box) {
     </div>
     <p class="tr-dim ac-intro">Основата за активните клиенти — името тук е <strong>точното</strong> изписване, което да ползваме навсякъде (задачи, папки на сървъра, автоматизации).
       ${_ac.canEdit ? '' : 'Само определени хора могат да редактират.'}</p>
-    <div class="tr-box ac-table-wrap"><table class="ac-table">
-      <thead><tr id="acHead"></tr></thead>
-      <tbody id="acRows"></tbody>
-    </table></div>`;
+    <div id="acBody"></div>`;
   const num = (v) => (v == null ? '—' : v);
-  const sortVal = (c, k) => (k === 'status' ? (c.status === 'active' ? 0 : 1) : c[k]);
-  const rows = () => {
-    document.getElementById('acHead').innerHTML = AC_COLS.map(([k, label]) =>
-      `<th data-k="${k}" class="ac-sort${_ac.sort === k ? ' on' : ''}">${esc(label)}${_ac.sort === k ? (_ac.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('');
-    document.querySelectorAll('#acHead th').forEach((th) => {
-      th.onclick = () => { const k = th.dataset.k; _ac.dir = _ac.sort === k ? -_ac.dir : 1; _ac.sort = k; rows(); };
-    });
-    const q = _ac.q.trim().toLowerCase();
-    const list = _ac.clients.filter((c) => !q || (c.name + ' ' + c.aliases + ' ' + c.server_folder).toLowerCase().includes(q));
-    list.sort((x, y) => {
-      const a = sortVal(x, _ac.sort), b = sortVal(y, _ac.sort);
-      if (a == null || a === '') return (b == null || b === '') ? 0 : 1; // празните винаги най-долу
-      if (b == null || b === '') return -1;
-      const r = typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b), 'bg');
-      return (r || String(x.name).localeCompare(String(y.name), 'bg')) * _ac.dir;
-    });
-    document.getElementById('acRows').innerHTML = list.length ? list.map((c) => `
-      <tr onclick="location.hash='#/active-clients/${c.id}'" class="${c.status === 'paused' ? 'ac-paused' : ''}">
+  const sorted = (list) => list.sort((x, y) => {
+    const a = x[_ac.sort], b = y[_ac.sort];
+    if (a == null || a === '') return (b == null || b === '') ? 0 : 1; // празните винаги най-долу
+    if (b == null || b === '') return -1;
+    const r = typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b), 'bg');
+    return (r || String(x.name).localeCompare(String(y.name), 'bg')) * _ac.dir;
+  });
+  const table = (list, restore) => `<div class="tr-box ac-table-wrap"><table class="ac-table">
+      <thead><tr>${AC_COLS.map(([k, label]) =>
+        `<th data-k="${k}" class="ac-sort${_ac.sort === k ? ' on' : ''}">${esc(label)}${_ac.sort === k ? (_ac.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}${restore ? '<th></th>' : ''}</tr></thead>
+      <tbody>${list.length ? list.map((c) => `
+      <tr onclick="location.hash='#/active-clients/${c.id}'" class="${c.status !== 'active' ? 'ac-paused' : ''}">
         <td><strong>${esc(c.name)}</strong>${c.aliases ? '<div class="tr-dim">' + esc(c.aliases) + '</div>' : ''}</td>
         <td>${AC_STATUS[c.status] || esc(c.status)}</td>
         <td>${num(c.videos_per_month)}</td>
@@ -106,7 +101,39 @@ function acRenderList(box) {
         <td>${num(c.static_posts_per_month)}</td>
         <td>${c.publish_interval_days == null ? '—' : 'през ' + c.publish_interval_days + ' дни'}${c.publish_notes ? '<div class="tr-dim ac-clip">' + esc(c.publish_notes) + '</div>' : ''}</td>
         <td><code>${esc(c.server_folder) || '—'}</code></td>
-      </tr>`).join('') : '<tr><td colspan="' + AC_COLS.length + '" class="tr-empty">Няма клиенти.</td></tr>';
+        ${restore ? `<td><button class="tr-csv ac-restore" data-id="${c.id}" title="Обратно сред активните">↩ Върни</button></td>` : ''}
+      </tr>`).join('') : '<tr><td colspan="' + (AC_COLS.length + (restore ? 1 : 0)) + '" class="tr-empty">Няма клиенти.</td></tr>'}</tbody>
+    </table></div>`;
+  const rows = () => {
+    const q = _ac.q.trim().toLowerCase();
+    const match = _ac.clients.filter((c) => !q || (c.name + ' ' + c.aliases + ' ' + c.server_folder).toLowerCase().includes(q));
+    const of = (st) => sorted(match.filter((c) => c.status === st));
+    const paused = of('paused'), archived = of('archived');
+    document.getElementById('acBody').innerHTML = table(of('active'), false) + `
+      <button class="tr-csv ac-toggle" data-t="showPaused">${_ac.showPaused ? '▾' : '▸'} ⏸ На пауза (${paused.length})</button>
+      ${_ac.showPaused ? table(paused, false) : ''}
+      <button class="tr-csv ac-toggle" data-t="showArchived">${_ac.showArchived ? '▾' : '▸'} 🗄 Архив (${archived.length})</button>
+      ${_ac.showArchived ? table(archived, _ac.canEdit) : ''}`;
+    document.querySelectorAll('#acBody th.ac-sort').forEach((th) => {
+      th.onclick = () => { const k = th.dataset.k; _ac.dir = _ac.sort === k ? -_ac.dir : 1; _ac.sort = k; rows(); };
+    });
+    document.querySelectorAll('#acBody .ac-toggle').forEach((b) => {
+      b.onclick = () => { _ac[b.dataset.t] = !_ac[b.dataset.t]; rows(); };
+    });
+    document.querySelectorAll('#acBody .ac-restore').forEach((b) => {
+      b.onclick = async (e) => {
+        e.stopPropagation();
+        const r = await fetch('/api/active-clients/' + b.dataset.id + '/status', {
+          method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'active' }),
+        });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) return showToast(d.error || 'Грешка', 'error');
+        const c = _ac.clients.find((x) => String(x.id) === b.dataset.id);
+        if (c) c.status = 'active';
+        showToast('Върнат сред активните', 'success');
+        acRenderList(box);
+      };
+    });
   };
   rows();
   document.getElementById('acSearch').addEventListener('input', (e) => { _ac.q = e.target.value; rows(); });

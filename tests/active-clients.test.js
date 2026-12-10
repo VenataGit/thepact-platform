@@ -88,3 +88,13 @@ it('реклами и статични постове на месец се за�
   expect(val('ads_per_month')).toBeNull();
   expect(val('publish_notes')).toBe('видео, празен ден, снимка');
 });
+
+it('архивиране / връщане — само статусът, валидира стойността', async () => {
+  let res = await request(app).put('/api/active-clients/4/status').set('Cookie', admin).send({ status: 'foo' });
+  expect(res.status).toBe(400);
+  res = await request(app).put('/api/active-clients/4/status').set('Cookie', member).send({ status: 'archived' });
+  expect(res.status).toBe(403);
+  mockDb.queryOne.mockImplementation(async (sql) => (/SET status = \$1/.test(sql) ? { id: 4 } : null));
+  res = await request(app).put('/api/active-clients/4/status').set('Cookie', admin).send({ status: 'archived' });
+  expect(res.status).toBe(200);
+});

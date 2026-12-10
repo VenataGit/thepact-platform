@@ -15,7 +15,8 @@ const router = express.Router();
 const { query, queryOne, execute } = require('../db/pool');
 const { requireAuth, requireAdmin } = require('../middleware/auth');
 
-const STATUSES = ['active', 'paused'];
+// 10.12.2026 (3): + 'archived' — с тях вече не работим; не се трият, връщат се от архива.
+const STATUSES = ['active', 'paused', 'archived'];
 // Текстови полета: ключ → максимална дължина.
 const TEXT_FIELDS = {
   name: 200, aliases: 1000, server_folder: 300, bc_project_url: 500,
@@ -148,7 +149,7 @@ router.get('/', requireAuth, async (req, res) => {
          FROM active_clients c
          LEFT JOIN users u ON u.id = c.updated_by
         WHERE c.deleted_at IS NULL
-        ORDER BY (c.status = 'active') DESC, LOWER(c.name)`
+        ORDER BY LOWER(c.name)`
     );
     res.json({ clients, canEdit: await canEdit(req), isAdmin: isAdmin(req) });
   } catch (err) {
@@ -199,6 +200,23 @@ router.put('/:id(\\d+)', requireAuth, requireEditor, async (req, res) => {
     res.json({ ok: true });
   } catch (err) {
     console.error('[active-clients] update', err.message);
+    res.status(500).json({ error: 'Грешка при запис' });
+  }
+});
+
+// PUT /api/active-clients/:id/status { status } — само статусът (архивиране / „↩ Върни“).
+router.put('/:id(\\d+)/status', requireAuth, requireEditor, async (req, res) => {
+  try {
+    const status = req.body && req.body.status;
+    if (!STATUSES.includes(status)) return res.status(400).json({ error: 'Невалиден статус' });
+    const row = await queryOne(
+      `UPDATE active_clients SET status = $1, updated_by = $2, updated_at = NOW()
+        WHERE id = $3 AND deleted_at IS NULL RETURNING id`,
+      [status, req.user.userId, parseInt(req.params.id, 10)]);
+    if (!row) return res.status(404).json({ error: 'Няма такъв клиент' });
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('[active-clients] status', err.message);
     res.status(500).json({ error: 'Грешка при запис' });
   }
 });
