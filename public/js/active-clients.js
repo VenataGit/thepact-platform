@@ -27,6 +27,8 @@ const AC_FIELDS = {
   ads: ['Реклами — подробно', 'area', 'какви реклами, бюджет, платформи…'],
   static_posts: ['Статични постове — подробно', 'area', 'какви, кой ги прави…'],
   strategy: ['Стратегия / специфики — какво прилагаме', 'area', ''],
+  // 10.12.2026 (6): какво искаме от клиента преди контент плана — за контент криейтърите.
+  info_requests: ['Изискване на информация (преди контент плана)', 'area', 'каква информация изискваме от клиента — за продукти, услуги, снимки…'],
   notes: ['Други бележки', 'area', ''],
 };
 // Колоните в списъка — клик по заглавие сортира (втори клик — обратно).
@@ -164,7 +166,7 @@ function acRenderForm(box, c) {
       <h3>Качване</h3>
       <div class="ac-grid">${field('publish_interval_days')}${field('publish_notes')}</div>
       <h3>Подробно</h3>
-      <div class="ac-grid">${field('strategy')}${field('notes')}${field('ads')}${field('static_posts')}</div>
+      <div class="ac-grid">${field('strategy')}${field('info_requests')}${field('notes')}${field('ads')}${field('static_posts')}</div>
       ${!isNew && c.updated_at ? `<p class="tr-dim">Последна промяна: ${new Date(c.updated_at).toLocaleString('bg-BG')}${c.updated_by_name ? ' — ' + esc(c.updated_by_name) : ''}</p>` : ''}
       ${ro ? '<p class="tr-dim">Само за четене — нямаш права да редактираш активните клиенти.</p>' : `
       <div class="ac-actions">
