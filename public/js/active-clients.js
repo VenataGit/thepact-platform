@@ -149,6 +149,14 @@ function acRenderForm(box, c) {
   const v = (k) => (c && c[k] != null ? c[k] : '');
   const field = (k) => {
     const [label, kind, ph] = AC_FIELDS[k];
+    // 10.12.2026 (9): Basecamp проектът се отваря с клик — при четене е линк вместо поле,
+    // при редакция до етикета има „Отвори ↗“.
+    if (k === 'bc_project_url') {
+      const url = /^https:\/\//i.test(String(v(k))) ? String(v(k)) : '';
+      const open = url ? ` <a class="ac-open" href="${esc(url)}" target="_blank" rel="noopener">Отвори ↗</a>` : '';
+      if (ro) return `<div class="ot-f">${esc(label)}${url ? `<a class="ac-link" href="${esc(url)}" target="_blank" rel="noopener">Отвори Basecamp проекта ↗</a>` : '<span class="ac-link ac-link--empty">—</span>'}</div>`;
+      return `<label class="ot-f"><span>${esc(label)}${open}</span><input type="text" id="acf_${k}" value="${esc(v(k))}" placeholder="${esc(ph)}"></label>`;
+    }
     if (kind === 'area') return `<label class="ot-f ac-wide">${esc(label)}<textarea id="acf_${k}" rows="1" placeholder="${esc(ph)}"${ro ? ' readonly' : ''}>${esc(v(k))}</textarea></label>`;
     return `<label class="ot-f">${esc(label)}<input type="${kind}" id="acf_${k}" value="${esc(v(k))}" placeholder="${esc(ph)}"${kind === 'number' ? ' min="0" max="1000"' : ''}${ro ? ' readonly' : ''}></label>`;
   };

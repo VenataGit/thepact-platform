@@ -32,3 +32,9 @@
 .ac-grid.ac-grid5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 @media (max-width: 1200px) { .ac-grid.ac-grid5 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 700px) { .ac-grid.ac-grid5 { grid-template-columns: 1fr; } }
+/* 10.12.2026 (9): Basecamp проектът — кликаем */
+.ac-link { display: block; padding: 7px 9px; border-radius: 8px; border: 1px solid var(--border, rgba(255,255,255,0.12)); background: var(--bg-hover, rgba(255,255,255,0.06)); color: #6fc39a; font-size: 13px; text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ac-link:hover { text-decoration: underline; }
+.ac-link--empty { color: var(--text-dim, #9aa7ad); }
+.ac-open { color: #6fc39a; margin-left: 6px; text-decoration: none; }
+.ac-open:hover { text-decoration: underline; }
