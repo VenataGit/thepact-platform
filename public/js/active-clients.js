@@ -40,6 +40,8 @@ const AC_COLS = [
   ['publish_interval_days', 'Качване'], ['server_folder', 'Папки на сървъра'],
   // 10.12.2026 (11): кога за последно е пипан клиентът — да се вижда при кого има нещо ново.
   ['updated_at', 'Последна промяна'],
+  // 10.12.2026 (12): има ли разписана стратегия — сама се смята от полето, никой не я цъка.
+  ['has_strategy', 'Стратегия'],
 ];
 
 let _ac = { clients: [], canEdit: false, isAdmin: false, q: '', sort: 'name', dir: 1, showPaused: false, showArchived: false };
@@ -48,7 +50,7 @@ async function acLoad() {
   const r = await fetch('/api/active-clients');
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(d.error || 'Грешка при зареждане');
-  _ac.clients = d.clients || [];
+  _ac.clients = (d.clients || []).map((c) => Object.assign(c, { has_strategy: String(c.strategy || '').trim() ? 1 : 0 }));
   _ac.canEdit = !!d.canEdit;
   _ac.isAdmin = !!d.isAdmin;
 }
@@ -108,6 +110,7 @@ function acRenderList(box) {
         <td>${c.publish_interval_days == null ? '—' : 'през ' + c.publish_interval_days + ' дни'}${c.publish_notes ? '<div class="tr-dim ac-clip">' + esc(c.publish_notes) + '</div>' : ''}</td>
         <td><code>${esc(c.server_folder) || '—'}</code></td>
         <td class="ac-date">${c.updated_at ? new Date(c.updated_at).toLocaleDateString('bg-BG') : '—'}</td>
+        <td class="ac-has" title="${c.has_strategy ? 'Има разписана стратегия' : 'Няма разписана стратегия'}">${c.has_strategy ? '✅' : '—'}</td>
         ${restore ? `<td><button class="tr-csv ac-restore" data-id="${c.id}" title="Обратно сред активните">↩ Върни</button></td>` : ''}
       </tr>`).join('') : '<tr><td colspan="' + (AC_COLS.length + (restore ? 1 : 0)) + '" class="tr-empty">Няма клиенти.</td></tr>'}</tbody>
     </table></div>`;
@@ -122,7 +125,7 @@ function acRenderList(box) {
       <button class="tr-csv ac-toggle" data-t="showArchived">${_ac.showArchived ? '▾' : '▸'} 🗄 Архив (${archived.length})</button>
       ${_ac.showArchived ? table(archived, _ac.canEdit) : ''}`;
     document.querySelectorAll('#acBody th.ac-sort').forEach((th) => {
-      th.onclick = () => { const k = th.dataset.k; _ac.dir = _ac.sort === k ? -_ac.dir : (k === 'updated_at' ? -1 : 1); _ac.sort = k; rows(); }; // датата — първо най-новите
+      th.onclick = () => { const k = th.dataset.k; _ac.dir = _ac.sort === k ? -_ac.dir : (k === 'updated_at' || k === 'has_strategy' ? -1 : 1); _ac.sort = k; rows(); }; // датата — първо най-новите
     });
     document.querySelectorAll('#acBody .ac-toggle').forEach((b) => {
       b.onclick = () => { _ac[b.dataset.t] = !_ac[b.dataset.t]; rows(); };

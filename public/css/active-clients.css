@@ -39,3 +39,4 @@
 .ac-open { color: #6fc39a; margin-left: 6px; text-decoration: none; }
 .ac-open:hover { text-decoration: underline; }
 .ac-date { white-space: nowrap; }
+.ac-has { text-align: center; }
