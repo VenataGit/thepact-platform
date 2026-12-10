@@ -72,3 +72,19 @@ it('достъп дава само админ', async () => {
   res = await request(app).put('/api/active-clients/editors/5').set('Cookie', admin).send({ granted: true });
   expect(res.status).toBe(200);
 });
+
+it('реклами и статични постове на месец се записват като числа', async () => {
+  let sent = null;
+  mockDb.queryOne.mockImplementation(async (sql, params) => {
+    if (/INSERT INTO active_clients \(name/.test(sql)) { sent = { sql, params }; return { id: 3 }; }
+    return null;
+  });
+  const res = await request(app).post('/api/active-clients').set('Cookie', admin)
+    .send({ name: 'Altea Residence', videos_per_month: '8', static_posts_per_month: '8', ads_per_month: '', publish_notes: 'видео, празен ден, снимка' });
+  expect(res.status).toBe(200);
+  const cols = sent.sql.match(/\(([^)]+), created_by/)[1].split(', ');
+  const val = (k) => sent.params[cols.indexOf(k)];
+  expect(val('static_posts_per_month')).toBe(8);
+  expect(val('ads_per_month')).toBeNull();
+  expect(val('publish_notes')).toBe('видео, празен ден, снимка');
+});

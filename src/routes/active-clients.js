@@ -19,9 +19,10 @@ const STATUSES = ['active', 'paused'];
 // Текстови полета: ключ → максимална дължина.
 const TEXT_FIELDS = {
   name: 200, aliases: 1000, server_folder: 300, bc_project_url: 500,
-  ads: 4000, static_posts: 4000, strategy: 8000, notes: 8000,
+  ads: 4000, static_posts: 4000, publish_notes: 4000, strategy: 8000, notes: 8000,
 };
-const INT_FIELDS = ['videos_per_month', 'publish_interval_days'];
+// 10.12.2026 (2): и брой реклами / статични постове на месец — като видеата.
+const INT_FIELDS = ['videos_per_month', 'ads_per_month', 'static_posts_per_month', 'publish_interval_days'];
 
 // Папките в „Z:\Exported Videos", които се изписват различно от името в КП-Автоматизация.
 const SEED_FOLDERS = { 'Aula': 'AULA', 'ЕКОПАК': 'Екопак' };
@@ -53,6 +54,12 @@ function ensureSchema() {
         `CREATE UNIQUE INDEX IF NOT EXISTS uq_active_clients_name
            ON active_clients (LOWER(name)) WHERE deleted_at IS NULL`
       ))
+      // 10.12.2026 (2): числа за реклами/статични постове + бележка как точно се качва.
+      .then(() => execute(`
+        ALTER TABLE active_clients
+          ADD COLUMN IF NOT EXISTS ads_per_month INTEGER,
+          ADD COLUMN IF NOT EXISTS static_posts_per_month INTEGER,
+          ADD COLUMN IF NOT EXISTS publish_notes TEXT NOT NULL DEFAULT ''`))
       .then(() => execute(`
         CREATE TABLE IF NOT EXISTS active_clients_editors (
           user_id    INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
@@ -129,7 +136,8 @@ function clean(body) {
 }
 
 const COLS = ['name', 'aliases', 'status', 'server_folder', 'bc_project_url', 'videos_per_month',
-  'publish_interval_days', 'ads', 'static_posts', 'strategy', 'notes'];
+  'ads_per_month', 'static_posts_per_month', 'publish_interval_days', 'publish_notes',
+  'ads', 'static_posts', 'strategy', 'notes'];
 
 // GET /api/active-clients — списъкът (за всички) + може ли текущият да редактира.
 router.get('/', requireAuth, async (req, res) => {

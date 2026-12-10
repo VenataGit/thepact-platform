@@ -9,21 +9,32 @@
 // Правата се решават на сървъра (/api/active-clients → canEdit, isAdmin).
 
 const AC_STATUS = { active: '🟢 Активен', paused: '⏸ На пауза' };
-const AC_FIELDS = [
-  // ключ, етикет, вид, подсказка
-  ['name', 'Име на клиента (точно както трябва да се изписва)', 'text', 'напр. Pulse Fitness'],
-  ['aliases', 'Други изписвания, които се срещат (за справка)', 'text', 'напр. Пулс Фитнес, Fitness Pulse, Pulse'],
-  ['server_folder', 'Папка на сървъра (Z:\\Exported Videos\\…)', 'text', 'точното име на папката'],
-  ['bc_project_url', 'Basecamp проект (линк)', 'text', 'https://3.basecamp.com/…'],
-  ['videos_per_month', 'Видеа на месец', 'number', ''],
-  ['publish_interval_days', 'Качване през (дни)', 'number', ''],
-  ['ads', 'Реклами, които правим', 'area', 'какви реклами, бюджет, платформи…'],
-  ['static_posts', 'Статични постове', 'area', 'колко, колко често…'],
-  ['strategy', 'Стратегия / специфики — какво прилагаме', 'area', ''],
-  ['notes', 'Други бележки', 'area', ''],
+// 10.12.2026 (2): числа и за реклами / статични постове (като видеата) + бележка как точно
+// се качва (напр. Altea: видео, празен ден, снимка, празен ден…). Формата е по секции.
+const AC_FIELDS = {
+  // ключ: [етикет, вид, подсказка]
+  name: ['Име (точно както се изписва)', 'text', 'напр. Pulse Fitness'],
+  aliases: ['Други изписвания (за справка)', 'text', 'напр. Пулс Фитнес, Pulse'],
+  server_folder: ['Папка на сървъра (Exported Videos)', 'text', 'точното име на папката'],
+  bc_project_url: ['Basecamp проект (линк)', 'text', 'https://3.basecamp.com/…'],
+  videos_per_month: ['Видеа на месец', 'number', ''],
+  ads_per_month: ['Реклами на месец', 'number', ''],
+  static_posts_per_month: ['Статични постове на месец', 'number', ''],
+  publish_interval_days: ['Качване през (дни)', 'number', ''],
+  publish_notes: ['Как точно се качва', 'area', 'напр. през ден: видео, празен ден, снимка, празен ден…'],
+  ads: ['Реклами — подробно', 'area', 'какви реклами, бюджет, платформи…'],
+  static_posts: ['Статични постове — подробно', 'area', 'какви, кой ги прави…'],
+  strategy: ['Стратегия / специфики — какво прилагаме', 'area', ''],
+  notes: ['Други бележки', 'area', ''],
+};
+// Колоните в списъка — клик по заглавие сортира (втори клик — обратно).
+const AC_COLS = [
+  ['name', 'Клиент'], ['status', 'Статус'], ['videos_per_month', 'Видеа/мес.'],
+  ['ads_per_month', 'Реклами/мес.'], ['static_posts_per_month', 'Статични/мес.'],
+  ['publish_interval_days', 'Качване'], ['server_folder', 'Папка на сървъра'],
 ];
 
-let _ac = { clients: [], canEdit: false, isAdmin: false, q: '' };
+let _ac = { clients: [], canEdit: false, isAdmin: false, q: '', sort: 'name', dir: 1 };
 
 async function acLoad() {
   const r = await fetch('/api/active-clients');
@@ -35,7 +46,7 @@ async function acLoad() {
 }
 
 async function renderActiveClients(el, sub) {
-  el.className = 'flush-top';
+  el.className = 'flush-top full-width'; // като Готови задачи — до 1800px (Венци, 10.12.2026)
   setBreadcrumb([]);
   el.innerHTML = '<div class="home-content-box home-content-box--wide tr-page ac-page"><div class="tr-empty">Зареждане…</div></div>';
   try { await acLoad(); }
@@ -66,22 +77,36 @@ function acRenderList(box) {
     <p class="tr-dim ac-intro">Основата за активните клиенти — името тук е <strong>точното</strong> изписване, което да ползваме навсякъде (задачи, папки на сървъра, автоматизации).
       ${_ac.canEdit ? '' : 'Само определени хора могат да редактират.'}</p>
     <div class="tr-box ac-table-wrap"><table class="ac-table">
-      <thead><tr><th>Клиент</th><th>Статус</th><th>Видеа/мес.</th><th>Качване</th><th>Реклами</th><th>Статични постове</th><th>Папка на сървъра</th></tr></thead>
+      <thead><tr id="acHead"></tr></thead>
       <tbody id="acRows"></tbody>
     </table></div>`;
+  const num = (v) => (v == null ? '—' : v);
+  const sortVal = (c, k) => (k === 'status' ? (c.status === 'active' ? 0 : 1) : c[k]);
   const rows = () => {
+    document.getElementById('acHead').innerHTML = AC_COLS.map(([k, label]) =>
+      `<th data-k="${k}" class="ac-sort${_ac.sort === k ? ' on' : ''}">${esc(label)}${_ac.sort === k ? (_ac.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('');
+    document.querySelectorAll('#acHead th').forEach((th) => {
+      th.onclick = () => { const k = th.dataset.k; _ac.dir = _ac.sort === k ? -_ac.dir : 1; _ac.sort = k; rows(); };
+    });
     const q = _ac.q.trim().toLowerCase();
     const list = _ac.clients.filter((c) => !q || (c.name + ' ' + c.aliases + ' ' + c.server_folder).toLowerCase().includes(q));
+    list.sort((x, y) => {
+      const a = sortVal(x, _ac.sort), b = sortVal(y, _ac.sort);
+      if (a == null || a === '') return (b == null || b === '') ? 0 : 1; // празните винаги най-долу
+      if (b == null || b === '') return -1;
+      const r = typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b), 'bg');
+      return (r || String(x.name).localeCompare(String(y.name), 'bg')) * _ac.dir;
+    });
     document.getElementById('acRows').innerHTML = list.length ? list.map((c) => `
       <tr onclick="location.hash='#/active-clients/${c.id}'" class="${c.status === 'paused' ? 'ac-paused' : ''}">
         <td><strong>${esc(c.name)}</strong>${c.aliases ? '<div class="tr-dim">' + esc(c.aliases) + '</div>' : ''}</td>
         <td>${AC_STATUS[c.status] || esc(c.status)}</td>
-        <td>${c.videos_per_month == null ? '—' : c.videos_per_month}</td>
-        <td>${c.publish_interval_days == null ? '—' : 'през ' + c.publish_interval_days + ' дни'}</td>
-        <td class="ac-clip">${esc(c.ads) || '—'}</td>
-        <td class="ac-clip">${esc(c.static_posts) || '—'}</td>
+        <td>${num(c.videos_per_month)}</td>
+        <td>${num(c.ads_per_month)}</td>
+        <td>${num(c.static_posts_per_month)}</td>
+        <td>${c.publish_interval_days == null ? '—' : 'през ' + c.publish_interval_days + ' дни'}${c.publish_notes ? '<div class="tr-dim ac-clip">' + esc(c.publish_notes) + '</div>' : ''}</td>
         <td><code>${esc(c.server_folder) || '—'}</code></td>
-      </tr>`).join('') : '<tr><td colspan="7" class="tr-empty">Няма клиенти.</td></tr>';
+      </tr>`).join('') : '<tr><td colspan="' + AC_COLS.length + '" class="tr-empty">Няма клиенти.</td></tr>';
   };
   rows();
   document.getElementById('acSearch').addEventListener('input', (e) => { _ac.q = e.target.value; rows(); });
@@ -91,23 +116,28 @@ function acRenderForm(box, c) {
   const isNew = !c;
   const ro = !_ac.canEdit;
   const v = (k) => (c && c[k] != null ? c[k] : '');
-  const field = ([k, label, kind, ph]) => {
+  const field = (k) => {
+    const [label, kind, ph] = AC_FIELDS[k];
     if (kind === 'area') return `<label class="ot-f ac-wide">${esc(label)}<textarea id="acf_${k}" rows="4" placeholder="${esc(ph)}"${ro ? ' readonly' : ''}>${esc(v(k))}</textarea></label>`;
     return `<label class="ot-f">${esc(label)}<input type="${kind}" id="acf_${k}" value="${esc(v(k))}" placeholder="${esc(ph)}"${kind === 'number' ? ' min="0" max="1000"' : ''}${ro ? ' readonly' : ''}></label>`;
   };
+  const statusSel = `<label class="ot-f">Статус<select id="acf_status"${ro ? ' disabled' : ''}>
+          ${Object.keys(AC_STATUS).map((s) => `<option value="${s}"${(v('status') || 'active') === s ? ' selected' : ''}>${AC_STATUS[s]}</option>`).join('')}
+        </select></label>`;
   box.innerHTML = `
     <div class="tr-head">
       <h2>${isNew ? '＋ Нов клиент' : esc(c.name)}</h2>
       <a class="tr-csv ac-btn" href="#/active-clients">← Всички клиенти</a>
     </div>
     <div class="tr-box ac-form">
-      <div class="ac-grid">
-        ${field(AC_FIELDS[0])}
-        <label class="ot-f">Статус<select id="acf_status"${ro ? ' disabled' : ''}>
-          ${Object.keys(AC_STATUS).map((s) => `<option value="${s}"${(v('status') || 'active') === s ? ' selected' : ''}>${AC_STATUS[s]}</option>`).join('')}
-        </select></label>
-        ${AC_FIELDS.slice(1).map(field).join('')}
-      </div>
+      <h3>Основни</h3>
+      <div class="ac-grid">${field('name')}${statusSel}${field('aliases')}${field('server_folder')}${field('bc_project_url')}</div>
+      <h3>На месец</h3>
+      <div class="ac-grid">${field('videos_per_month')}${field('ads_per_month')}${field('static_posts_per_month')}</div>
+      <h3>Качване</h3>
+      <div class="ac-grid">${field('publish_interval_days')}${field('publish_notes')}</div>
+      <h3>Подробно</h3>
+      <div class="ac-grid">${field('ads')}${field('static_posts')}${field('strategy')}${field('notes')}</div>
       ${!isNew && c.updated_at ? `<p class="tr-dim">Последна промяна: ${new Date(c.updated_at).toLocaleString('bg-BG')}${c.updated_by_name ? ' — ' + esc(c.updated_by_name) : ''}</p>` : ''}
       ${ro ? '<p class="tr-dim">Само за четене — нямаш права да редактираш активните клиенти.</p>' : `
       <div class="ac-actions">
@@ -118,7 +148,7 @@ function acRenderForm(box, c) {
   if (ro) return;
   document.getElementById('acSave').onclick = async () => {
     const body = { status: document.getElementById('acf_status').value };
-    AC_FIELDS.forEach(([k]) => { body[k] = document.getElementById('acf_' + k).value; });
+    Object.keys(AC_FIELDS).forEach((k) => { body[k] = document.getElementById('acf_' + k).value; });
     const r = await fetch('/api/active-clients' + (isNew ? '' : '/' + c.id), {
       method: isNew ? 'POST' : 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     });

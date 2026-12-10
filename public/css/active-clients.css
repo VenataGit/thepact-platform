@@ -12,7 +12,13 @@
 .ac-table tbody tr:hover { background: rgba(255,255,255,0.04); }
 .ac-table tr.ac-paused { opacity: 0.6; }
 .ac-clip { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ac-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 0 16px; }
+.home-content-box--wide.ac-page { max-width: 1800px; } /* като Готови задачи */
+.ac-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 0 16px; align-items: end; }
+.ac-grid .ot-f { justify-content: flex-end; } /* полетата на един ред — на едно ниво, дори етикетът да е на 2 реда */
+.ac-form h3 { margin: 14px 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-dim, #9aa7ad); }
+.ac-form h3:first-child { margin-top: 0; }
+.ac-sort { cursor: pointer; user-select: none; }
+.ac-sort:hover, .ac-sort.on { color: var(--text-white, #e6e6e6); }
 .ac-grid .ac-wide { grid-column: 1 / -1; }
 .ac-del { color: #e08a8a; }
 .ac-person { display: flex; gap: 10px; align-items: center; padding: 7px 2px; border-bottom: 1px solid rgba(255,255,255,0.05); cursor: pointer; }
