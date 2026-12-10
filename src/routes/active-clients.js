@@ -19,7 +19,7 @@ const { requireAuth, requireAdmin } = require('../middleware/auth');
 const STATUSES = ['active', 'paused', 'archived'];
 // Текстови полета: ключ → максимална дължина.
 const TEXT_FIELDS = {
-  name: 200, aliases: 1000, server_folder: 300, bc_project_url: 500,
+  name: 200, aliases: 1000, server_folder: 300, work_folder: 300, bc_project_url: 500,
   ads: 4000, static_posts: 4000, publish_notes: 4000, strategy: 8000, info_requests: 8000, notes: 8000,
 };
 // 10.12.2026 (2): и брой реклами / статични постове на месец — като видеата.
@@ -64,6 +64,9 @@ function ensureSchema() {
       // 10.12.2026 (6): какво изискваме от клиента преди контент плана (за контент криейтърите).
       .then(() => execute(
         "ALTER TABLE active_clients ADD COLUMN IF NOT EXISTS info_requests TEXT NOT NULL DEFAULT ''"))
+      // 10.12.2026 (7): и основната папка на клиента (работните файлове), не само Exported Videos.
+      .then(() => execute(
+        "ALTER TABLE active_clients ADD COLUMN IF NOT EXISTS work_folder TEXT NOT NULL DEFAULT ''"))
       .then(() => execute(`
         CREATE TABLE IF NOT EXISTS active_clients_editors (
           user_id    INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
@@ -139,7 +142,7 @@ function clean(body) {
   return { data };
 }
 
-const COLS = ['name', 'aliases', 'status', 'server_folder', 'bc_project_url', 'videos_per_month',
+const COLS = ['name', 'aliases', 'status', 'server_folder', 'work_folder', 'bc_project_url', 'videos_per_month',
   'ads_per_month', 'static_posts_per_month', 'publish_interval_days', 'publish_notes',
   'ads', 'static_posts', 'strategy', 'info_requests', 'notes'];
 

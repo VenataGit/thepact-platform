@@ -17,13 +17,15 @@ const AC_FIELDS = {
   // ключ: [етикет, вид, подсказка]
   name: ['Име (точно както се изписва)', 'text', 'напр. Pulse Fitness'],
   aliases: ['Други изписвания (за справка)', 'text', 'напр. Пулс Фитнес, Pulse'],
-  server_folder: ['Папка на сървъра (Exported Videos)', 'text', 'точното име на папката'],
+  // 10.12.2026 (7): две папки на сървъра — основната (работните файлове) и в Exported Videos (готовите).
+  work_folder: ['Основна папка (работни файлове)', 'text', 'точното име на папката'],
+  server_folder: ['Папка в Exported Videos (готови видеа)', 'text', 'точното име на папката'],
   bc_project_url: ['Basecamp проект (линк)', 'text', 'https://3.basecamp.com/…'],
   videos_per_month: ['Видеа на месец', 'number', ''],
   ads_per_month: ['Реклами на месец', 'number', ''],
   static_posts_per_month: ['Статични постове на месец', 'number', ''],
   publish_interval_days: ['Качване през (дни)', 'number', ''],
-  publish_notes: ['Как точно се качва', 'area', 'напр. през ден: видео, празен ден, снимка, празен ден…'],
+  publish_notes: ['Допълнителна информация за качване', 'area', 'напр. през ден: видео, празен ден, снимка, празен ден…'],
   ads: ['Реклами — подробно', 'area', 'какви реклами, бюджет, платформи…'],
   static_posts: ['Статични постове — подробно', 'area', 'какви, кой ги прави…'],
   strategy: ['Стратегия / специфики — какво прилагаме', 'area', ''],
@@ -35,7 +37,7 @@ const AC_FIELDS = {
 const AC_COLS = [
   ['name', 'Клиент'], ['status', 'Статус'], ['videos_per_month', 'Видеа/мес.'],
   ['ads_per_month', 'Реклами/мес.'], ['static_posts_per_month', 'Статични/мес.'],
-  ['publish_interval_days', 'Качване'], ['server_folder', 'Папка на сървъра'],
+  ['publish_interval_days', 'Качване'], ['server_folder', 'Папка в Exported'],
 ];
 
 let _ac = { clients: [], canEdit: false, isAdmin: false, q: '', sort: 'name', dir: 1, showPaused: false, showArchived: false };
@@ -108,7 +110,7 @@ function acRenderList(box) {
     </table></div>`;
   const rows = () => {
     const q = _ac.q.trim().toLowerCase();
-    const match = _ac.clients.filter((c) => !q || (c.name + ' ' + c.aliases + ' ' + c.server_folder).toLowerCase().includes(q));
+    const match = _ac.clients.filter((c) => !q || (c.name + ' ' + c.aliases + ' ' + c.server_folder + ' ' + (c.work_folder || '')).toLowerCase().includes(q));
     const of = (st) => sorted(match.filter((c) => c.status === st));
     const paused = of('paused'), archived = of('archived');
     document.getElementById('acBody').innerHTML = table(of('active'), false) + `
@@ -147,7 +149,7 @@ function acRenderForm(box, c) {
   const v = (k) => (c && c[k] != null ? c[k] : '');
   const field = (k) => {
     const [label, kind, ph] = AC_FIELDS[k];
-    if (kind === 'area') return `<label class="ot-f ac-wide">${esc(label)}<textarea id="acf_${k}" rows="4" placeholder="${esc(ph)}"${ro ? ' readonly' : ''}>${esc(v(k))}</textarea></label>`;
+    if (kind === 'area') return `<label class="ot-f ac-wide">${esc(label)}<textarea id="acf_${k}" rows="1" placeholder="${esc(ph)}"${ro ? ' readonly' : ''}>${esc(v(k))}</textarea></label>`;
     return `<label class="ot-f">${esc(label)}<input type="${kind}" id="acf_${k}" value="${esc(v(k))}" placeholder="${esc(ph)}"${kind === 'number' ? ' min="0" max="1000"' : ''}${ro ? ' readonly' : ''}></label>`;
   };
   const statusSel = `<label class="ot-f">Статус<select id="acf_status"${ro ? ' disabled' : ''}>
@@ -160,11 +162,11 @@ function acRenderForm(box, c) {
     </div>
     <div class="tr-box ac-form">
       <h3>Основни</h3>
-      <div class="ac-grid">${field('name')}${statusSel}${field('aliases')}${field('server_folder')}${field('bc_project_url')}</div>
-      <h3>На месец</h3>
-      <div class="ac-grid">${field('videos_per_month')}${field('ads_per_month')}${field('static_posts_per_month')}</div>
-      <h3>Качване</h3>
-      <div class="ac-grid">${field('publish_interval_days')}${field('publish_notes')}</div>
+      <div class="ac-grid">${field('name')}${statusSel}${field('aliases')}${field('bc_project_url')}</div>
+      <h3>Папки на сървъра</h3>
+      <div class="ac-grid">${field('work_folder')}${field('server_folder')}</div>
+      <h3>На месец и качване</h3>
+      <div class="ac-grid ac-grid4">${field('videos_per_month')}${field('ads_per_month')}${field('static_posts_per_month')}${field('publish_interval_days')}${field('publish_notes')}</div>
       <h3>Подробно</h3>
       <div class="ac-grid">${field('strategy')}${field('info_requests')}${field('notes')}${field('ads')}${field('static_posts')}</div>
       ${!isNew && c.updated_at ? `<p class="tr-dim">Последна промяна: ${new Date(c.updated_at).toLocaleString('bg-BG')}${c.updated_by_name ? ' — ' + esc(c.updated_by_name) : ''}</p>` : ''}
