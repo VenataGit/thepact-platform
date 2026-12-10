@@ -164,7 +164,7 @@ function acRenderForm(box, c) {
       <h3>Качване</h3>
       <div class="ac-grid">${field('publish_interval_days')}${field('publish_notes')}</div>
       <h3>Подробно</h3>
-      <div class="ac-grid">${field('ads')}${field('static_posts')}${field('strategy')}${field('notes')}</div>
+      <div class="ac-grid">${field('strategy')}${field('notes')}${field('ads')}${field('static_posts')}</div>
       ${!isNew && c.updated_at ? `<p class="tr-dim">Последна промяна: ${new Date(c.updated_at).toLocaleString('bg-BG')}${c.updated_by_name ? ' — ' + esc(c.updated_by_name) : ''}</p>` : ''}
       ${ro ? '<p class="tr-dim">Само за четене — нямаш права да редактираш активните клиенти.</p>' : `
       <div class="ac-actions">
@@ -172,6 +172,13 @@ function acRenderForm(box, c) {
         ${!isNew && c.status === 'archived' ? '<button class="tr-csv ac-del" id="acDel">Махни от списъка</button>' : ''}
       </div>`}
     </div>`;
+  // 10.12.2026 (5): текстовите полета растат според текста — всички виждат всичко без
+  // да разтягат прозорчето (и при четене, и докато пише).
+  box.querySelectorAll('.ac-form textarea').forEach((t) => {
+    const fit = () => { t.style.height = 'auto'; t.style.height = (t.scrollHeight + 2) + 'px'; };
+    t.addEventListener('input', fit);
+    requestAnimationFrame(fit);
+  });
   if (ro) return;
   document.getElementById('acSave').onclick = async () => {
     const body = { status: document.getElementById('acf_status').value };

@@ -24,3 +24,4 @@
 .ac-person { display: flex; gap: 10px; align-items: center; padding: 7px 2px; border-bottom: 1px solid rgba(255,255,255,0.05); cursor: pointer; }
 .ac-toggle { display: block; margin: 14px 0 8px; }
 .ac-restore { white-space: nowrap; }
+.ac-form textarea { min-height: 84px; overflow: hidden; resize: none; } /* височината я нагласява JS спрямо текста */
