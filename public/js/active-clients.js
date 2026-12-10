@@ -107,7 +107,7 @@ function acRenderList(box) {
         <td>${num(c.videos_per_month)}</td>
         <td>${num(c.ads_per_month)}</td>
         <td>${num(c.static_posts_per_month)}</td>
-        <td>${c.publish_interval_days == null ? '—' : 'през ' + c.publish_interval_days + ' дни'}${c.publish_notes ? '<div class="tr-dim ac-clip">' + esc(c.publish_notes) + '</div>' : ''}</td>
+        <td>${c.publish_interval_days == null ? '—' : 'през ' + c.publish_interval_days + ' дни'}</td>
         <td><code>${esc(c.server_folder) || '—'}</code></td>
         <td class="ac-date">${c.updated_at ? new Date(c.updated_at).toLocaleDateString('bg-BG') : '—'}</td>
         <td class="ac-has" title="${c.has_strategy ? 'Има разписана стратегия' : 'Няма разписана стратегия'}">${c.has_strategy ? '✅' : '—'}</td>

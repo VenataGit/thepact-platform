@@ -40,3 +40,9 @@
 .ac-open:hover { text-decoration: underline; }
 .ac-date { white-space: nowrap; }
 .ac-has { text-align: center; }
+/* 10.12.2026 (13): по-едър текст — като коментарите в Basecamp (Венци: „по-лесно за четене“) */
+.ac-page .ot-f input, .ac-page .ot-f select, .ac-page .ot-f textarea, .ac-page .ac-link { font-size: 16px; line-height: 1.5; }
+.ac-page .ot-f { font-size: 13.5px; }
+.ac-page .ac-table { font-size: 15px; }
+.ac-page .ac-table th { font-size: 13.5px; }
+.ac-page .ac-intro, .ac-page .tr-dim { font-size: 13.5px; }
