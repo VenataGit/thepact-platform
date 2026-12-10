@@ -222,12 +222,16 @@ router.put('/:id(\\d+)/status', requireAuth, requireEditor, async (req, res) => 
 });
 
 // DELETE /api/active-clients/:id — меко махане от списъка.
+// 10.12.2026 (4): само за АРХИВИРАН клиент — за да не махне някой без да иска активен/паузиран.
 router.delete('/:id(\\d+)', requireAuth, requireEditor, async (req, res) => {
   try {
     const id = parseInt(req.params.id, 10);
+    const cur = await queryOne('SELECT status FROM active_clients WHERE id = $1 AND deleted_at IS NULL', [id]);
+    if (!cur) return res.status(404).json({ error: 'Няма такъв клиент' });
+    if (cur.status !== 'archived') return res.status(409).json({ error: 'Само архивиран клиент може да се махне от списъка' });
     const row = await queryOne(
       `UPDATE active_clients SET deleted_at = NOW(), updated_by = $1, updated_at = NOW()
-        WHERE id = $2 AND deleted_at IS NULL RETURNING id`, [req.user.userId, id]);
+        WHERE id = $2 AND deleted_at IS NULL AND status = 'archived' RETURNING id`, [req.user.userId, id]);
     if (!row) return res.status(404).json({ error: 'Няма такъв клиент' });
     res.json({ ok: true });
   } catch (err) {

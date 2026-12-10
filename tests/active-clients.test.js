@@ -98,3 +98,16 @@ it('архивиране / връщане — само статусът, вал�
   res = await request(app).put('/api/active-clients/4/status').set('Cookie', admin).send({ status: 'archived' });
   expect(res.status).toBe(200);
 });
+
+it('„Махни от списъка“ — само за архивиран клиент', async () => {
+  mockDb.queryOne.mockImplementation(async (sql) => (/SELECT status FROM active_clients/.test(sql) ? { status: 'active' } : null));
+  let res = await request(app).delete('/api/active-clients/4').set('Cookie', admin);
+  expect(res.status).toBe(409);
+  mockDb.queryOne.mockImplementation(async (sql) => {
+    if (/SELECT status FROM active_clients/.test(sql)) return { status: 'archived' };
+    if (/SET deleted_at/.test(sql)) return { id: 4 };
+    return null;
+  });
+  res = await request(app).delete('/api/active-clients/4').set('Cookie', admin);
+  expect(res.status).toBe(200);
+});

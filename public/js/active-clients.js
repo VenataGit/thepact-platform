@@ -169,7 +169,7 @@ function acRenderForm(box, c) {
       ${ro ? '<p class="tr-dim">Само за четене — нямаш права да редактираш активните клиенти.</p>' : `
       <div class="ac-actions">
         <button class="tr-apply" id="acSave">${isNew ? 'Добави клиента' : 'Запази'}</button>
-        ${isNew ? '' : '<button class="tr-csv ac-del" id="acDel">Махни от списъка</button>'}
+        ${!isNew && c.status === 'archived' ? '<button class="tr-csv ac-del" id="acDel">Махни от списъка</button>' : ''}
       </div>`}
     </div>`;
   if (ro) return;
