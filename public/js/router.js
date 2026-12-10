@@ -14,6 +14,7 @@ var PAGE_TOGGLES = [
   { id: 'task-completions', label: 'Готови задачи' },
   { id: 'overtime', label: 'Overtime' },
   { id: 'processes', label: 'Процеси' },
+  { id: 'active-clients', label: 'Активни клиенти' },
 ];
 function isPageOff(id) {
   return !!(typeof _platformConfig === 'object' && _platformConfig && _platformConfig['page_off_' + id] === 'true');
@@ -87,6 +88,8 @@ function router() {
     // „Моите задачи" — само избраната колона на човека (аватар → Моите задачи).
     case 'my-tasks': return renderMyTasks(el);
     case 'my-settings': return renderMySettings(el);
+    // Активни клиенти — основата за клиентите (Венци, 10.12.2026).
+    case 'active-clients': return renderActiveClients(el, parts[1] || null);
     case 'processes': return renderProcesses(el, parts[1] || null, parts[2] || null);
     default: return renderDashboard(el);
   }

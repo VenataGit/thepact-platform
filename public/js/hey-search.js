@@ -46,6 +46,7 @@ function populateMore(el) {
       <a class="nav-dropdown__item" href="#" onclick="event.preventDefault();showKpSplit()">Създай задачи по КП</a>
       ${(currentUser && !isPageOff('task-completions')) ? `<a class="nav-dropdown__item" href="#/task-completions" onclick="closeAllDropdowns()">Готови задачи</a>` : ''}
       ${(currentUser && !isPageOff('processes')) ? `<a class="nav-dropdown__item" href="#/processes" onclick="closeAllDropdowns()">Процеси</a>` : ''}
+      ${(currentUser && !isPageOff('active-clients')) ? `<a class="nav-dropdown__item" href="#/active-clients" onclick="closeAllDropdowns()">Активни клиенти</a>` : ''}
       <a class="nav-dropdown__item" href="#/release-notes" onclick="closeAllDropdowns()">Какво ново</a>
       <!-- Води към страницата на разширението (какво може + какво ново), а самото
            инсталиране става с бутона вътре в нея — там е и линкът към Web Store,
