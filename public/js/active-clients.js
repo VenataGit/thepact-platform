@@ -98,7 +98,7 @@ function acRenderList(box) {
         `<th data-k="${k}" class="ac-sort${_ac.sort === k ? ' on' : ''}">${esc(label)}${_ac.sort === k ? (_ac.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}${restore ? '<th></th>' : ''}</tr></thead>
       <tbody>${list.length ? list.map((c) => `
       <tr onclick="location.hash='#/active-clients/${c.id}'" class="${c.status !== 'active' ? 'ac-paused' : ''}">
-        <td><strong>${esc(c.name)}</strong>${c.aliases ? '<div class="tr-dim">' + esc(c.aliases) + '</div>' : ''}</td>
+        <td><strong>${esc(c.name)}</strong></td>
         <td>${AC_STATUS[c.status] || esc(c.status)}</td>
         <td>${num(c.videos_per_month)}</td>
         <td>${num(c.ads_per_month)}</td>
