@@ -28,3 +28,7 @@
 /* 10.12.2026 (7): видеа / реклами / статични постове / качване — на един ред */
 .ac-grid.ac-grid4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 @media (max-width: 900px) { .ac-grid.ac-grid4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* 10.12.2026 (8): „Основни“ — 5 полета на един ред */
+.ac-grid.ac-grid5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+@media (max-width: 1200px) { .ac-grid.ac-grid5 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 700px) { .ac-grid.ac-grid5 { grid-template-columns: 1fr; } }
