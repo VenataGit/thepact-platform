@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="bg">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex">
+<title>Демо С3.1: Активни клиенти — проверка срещу папките и Basecamp</title>
+<style>
+  :root { --bg:#111a1e; --card:#1b2930; --panel:rgba(255,255,255,.05); --border:#1e3040;
+          --text:#e6e6e6; --sec:#9aa7ad; --dim:#66798a; --green:#46a374; --amber:#f5a623; --red:#e5534b; --blue:#4a9fe0; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); font-size:15px; line-height:1.45; }
+  button { font:inherit; color:inherit; }
+  header { padding:10px 24px; background:var(--card); border-bottom:1px solid var(--border); display:flex; gap:12px; align-items:center; flex-wrap:wrap; position:sticky; top:0; z-index:30; }
+  header h1 { font-size:15px; }
+  .badge { font-size:11px; padding:2px 8px; border-radius:10px; background:rgba(245,166,35,.15); color:var(--amber); }
+  .tabs { display:flex; gap:6px; margin-left:auto; }
+  .tab { padding:5px 12px; border-radius:8px; cursor:pointer; color:var(--sec); border:1px solid transparent; background:none; font-size:13px; }
+  .tab.on { background:rgba(255,255,255,.08); color:var(--text); border-color:rgba(255,255,255,.12); }
+  .wrap { max-width:1800px; margin:14px auto 40px; padding:0 20px; display:grid; grid-template-columns:1.35fr 1fr; gap:14px; }
+  .panel { background:var(--panel); border-radius:15px; padding:20px 24px; min-width:0; }
+  .full { grid-column:1 / -1; }
+  h2 { font-size:20px; margin-bottom:4px; }
+  h3 { font-size:15px; margin:16px 0 8px; }
+  .lead { color:var(--sec); margin-bottom:14px; }
+  .explain { background:var(--card); border:1px solid var(--border); border-left:3px solid var(--amber); border-radius:10px; padding:10px 14px; color:var(--sec); }
+  .explain b { color:var(--text); }
+  .kpis { display:flex; gap:10px; flex-wrap:wrap; margin:12px 0 4px; }
+  .kpi { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:10px 14px; min-width:150px; }
+  .kpi .n { font-size:24px; font-weight:700; }
+  .kpi .l { font-size:12.5px; color:var(--sec); }
+  .btn { background:rgba(255,255,255,.06); border:1px solid rgba(255,255,255,.12); border-radius:8px; padding:5px 12px; cursor:pointer; font-size:13px; }
+  .btn:hover { background:rgba(255,255,255,.12); }
+  .btn.pri { background:var(--green); border-color:var(--green); color:#fff; font-weight:600; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { text-align:left; padding:8px 9px; border-bottom:1px solid rgba(255,255,255,.07); vertical-align:top; }
+  th { color:var(--dim); font-weight:600; font-size:12.5px; }
+  .ok { color:var(--green); } .warn { color:var(--amber); } .bad { color:var(--red); } .dim { color:var(--dim); }
+  tr.fixed td { opacity:.45; text-decoration:line-through; }
+  .issue { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:11px 14px; margin-bottom:9px; display:flex; gap:12px; align-items:flex-start; }
+  .issue .ic { font-size:18px; width:24px; text-align:center; }
+  .issue .body { flex:1; }
+  .issue .t { font-weight:600; }
+  .issue .d { color:var(--sec); font-size:13.5px; margin-top:2px; }
+  .issue .acts { display:flex; gap:7px; margin-top:8px; flex-wrap:wrap; }
+  .issue.done { opacity:.5; }
+  .issue.done .acts { display:none; }
+  code { background:rgba(255,255,255,.08); padding:1px 5px; border-radius:4px; font-size:13px; }
+  .msg { background:#0d1417; border:1px solid var(--border); border-radius:12px; padding:14px 16px; }
+  .msg .who { font-size:12px; color:var(--dim); margin-bottom:6px; }
+  .msg ul { margin:6px 0 0 18px; }
+  .msg li { margin:3px 0; }
+  .hidden { display:none; }
+  .toast { position:fixed; bottom:20px; left:50%; transform:translateX(-50%); background:var(--green); color:#fff; padding:8px 16px; border-radius:8px; font-size:13px; opacity:0; transition:.3s; pointer-events:none; }
+  .toast.on { opacity:1; }
+</style>
+</head>
+<body>
+<header>
+  <h1>👥 Активни клиенти</h1>
+  <span class="badge">ДЕМО С3.1 — измислени данни</span>
+  <div class="tabs">
+    <button class="tab" data-v="list">Списък</button>
+    <button class="tab on" data-v="check">🔎 Проверка <span class="warn" id="tabCount">(7)</span></button>
+  </div>
+</header>
+
+<div class="wrap" id="viewCheck">
+  <div class="panel full">
+    <h2>🔎 Проверка: списъкът срещу реалността</h2>
+    <p class="lead">Всяка нощ в 02:30 платформата сравнява „Активни клиенти“ с три места: папките на сървъра (Z:), папките в „Exported Videos“ и живите карти в Basecamp. Нищо не се променя само — показва разминаванията и чака човек.</p>
+    <div class="explain"><b>Защо:</b> страницата трябва да стане единственият източник за имената. Преди автоматизациите (компресор, папки, известия) да започнат да четат оттук, списъкът трябва да съвпада с реалността — иначе грешката просто се мести на ново място.</div>
+    <div class="kpis">
+      <div class="kpi"><div class="n">24</div><div class="l">клиента в списъка</div></div>
+      <div class="kpi"><div class="n warn" id="kOpen">7</div><div class="l">разминавания за решаване</div></div>
+      <div class="kpi"><div class="n">2 / 24</div><div class="l">със стратегия</div></div>
+      <div class="kpi"><div class="n">0 / 24</div><div class="l">с попълнена папка в Exported</div></div>
+      <div class="kpi"><div class="l">последна проверка</div><div style="font-weight:600;margin-top:4px">днес, 02:30</div></div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h3>⚠ Разминавания</h3>
+    <div id="issues"></div>
+  </div>
+
+  <div class="panel">
+    <h3>📋 По клиент</h3>
+    <table>
+      <thead><tr><th>Клиент</th><th>Папка (Z:)</th><th>Exported</th><th>Basecamp</th><th>Стратегия</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <h3>💬 Ред в съобщението (само при нови разминавания)</h3>
+    <div class="msg">
+      <div class="who">ThePactAlerts → Венци · 02:31</div>
+      <b>Активни клиенти — 2 нови разминавания</b>
+      <ul>
+        <li>„Клиент Делта“ има 7 живи карти в Basecamp, но го няма в списъка.</li>
+        <li>„Студио Ета“: на сървъра има две папки — „Studio Eta“ и „Студио Ета“.</li>
+      </ul>
+      <div class="dim" style="margin-top:6px">Отвори: thepact.pro/#/active-clients/check</div>
+    </div>
+  </div>
+</div>
+
+<div class="wrap hidden" id="viewList">
+  <div class="panel full">
+    <h2>Списък</h2>
+    <p class="lead">Обичайният списък (не е част от предложението). Иконката ⚠ до името води към проверката.</p>
+    <table>
+      <thead><tr><th>Клиент</th><th>Статус</th><th>Видеа/мес.</th><th>Папка</th><th>Стратегия</th></tr></thead>
+      <tbody id="listRows"></tbody>
+    </table>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+  const clients = [
+    { n:'Алфа Фитнес',   z:'ok',  e:'ok',  bc:'14 карти', s:true,  st:'активен', v:10 },
+    { n:'Бета Строй',    z:'ok',  e:'ok',  bc:'9 карти',  s:false, st:'активен', v:10 },
+    { n:'Гама Сервиз',   z:'warn:„Гама Сервиз -“', e:'warn:„Гама Сервиз -“', bc:'12 карти', s:false, st:'активен', v:10, iss:true },
+    { n:'ЕКО ПАК',       z:'warn:„ЕКО ПАК“ ≠ „Еко Пак“', e:'ok', bc:'24 карти', s:false, st:'активен', v:10, iss:true },
+    { n:'Зета Резиденс', z:'ok',  e:'ok',  bc:'17 карти · 3 изписвания', s:true, st:'активен', v:8, iss:true },
+    { n:'Студио Ета',    z:'warn:2 папки', e:'ok', bc:'11 карти', s:false, st:'активен', v:10, iss:true },
+    { n:'Тета Мода',     z:'bad:няма папка', e:'bad:няма папка', bc:'3 карти', s:false, st:'активен', v:12, iss:true },
+    { n:'Йота Кафе',     z:'ok',  e:'ok',  bc:'7 карти',  s:false, st:'активен', v:5 },
+  ];
+  const issues = [
+    { ic:'➕', t:'„Клиент Делта“ липсва в списъка', d:'7 живи карти в Basecamp (6 в „Към клиент“, 2 след датата), папки на сървъра има — „Клиент Делта“.', acts:['+ Добави в списъка','Не е активен — скрий'] },
+    { ic:'➕', t:'„Клиент Каппа“ липсва в списъка', d:'8 живи карти в Basecamp за последните 30 дни. На сървъра: „Kappa“ и „Каппа“ (латиница и кирилица).', acts:['+ Добави в списъка','Не е активен — скрий'] },
+    { ic:'📁', t:'„Гама Сервиз“: папката на сървъра е „Гама Сервиз -“', d:'И в Z:, и в Exported името е с тире накрая. В списъка е без тире.', acts:['Запиши папката като „Гама Сервиз -“','Ще преименуваме папката'] },
+    { ic:'🔠', t:'„ЕКО ПАК“: различни главни/малки букви', d:'Z: → „ЕКО ПАК“, Exported → „Еко Пак“, в списъка → „Еко Пак“. Windows не прави разлика, сървърът (Linux) — прави.', acts:['Запиши двете папки отделно','Ще ги изравним'] },
+    { ic:'👯', t:'„Студио Ета“: две папки на сървъра', d:'„Studio Eta“ (34 видеа, последно 2025) и „Студио Ета“ (212 видеа, последно вчера).', acts:['Основна е „Студио Ета“','Покажи съдържанието'] },
+    { ic:'🚫', t:'„Тета Мода“: няма папка нито в Z:, нито в Exported', d:'Нов клиент (добавен преди 6 дни), в Basecamp вече има 3 карти. Компресорът няма къде да гледа.', acts:['Създай папките','Напомни на Акаунт В'] },
+    { ic:'✏️', t:'„Зета Резиденс“: 3 изписвания в заглавията на картите', d:'„Зета Резиденс“ (9), „Зета Резиденс “ с интервал (6), „Зета Резиденс -“ (2). Добави ги като други изписвания, за да ги броим заедно.', acts:['Добави като изписвания','Игнорирай'] },
+  ];
+  function cell(v){ if(v==='ok') return '<span class="ok">✓</span>'; const [k,txt]=v.split(':'); return '<span class="'+k+'">'+(k==='bad'?'✗ ':'⚠ ')+txt+'</span>'; }
+  document.getElementById('rows').innerHTML = clients.map(c=>'<tr><td>'+c.n+'</td><td>'+cell(c.z)+'</td><td>'+cell(c.e)+'</td><td>'+c.bc+'</td><td>'+(c.s?'<span class="ok">✅</span>':'<span class="dim">—</span>')+'</td></tr>').join('');
+  document.getElementById('listRows').innerHTML = clients.map(c=>'<tr><td>'+c.n+(c.iss?' <span class="warn" title="Има разминаване">⚠</span>':'')+'</td><td>'+c.st+'</td><td>'+c.v+'</td><td>'+c.n+'</td><td>'+(c.s?'✅':'—')+'</td></tr>').join('');
+  let open = issues.length;
+  const box = document.getElementById('issues');
+  box.innerHTML = issues.map((x,i)=>'<div class="issue" id="is'+i+'"><div class="ic">'+x.ic+'</div><div class="body"><div class="t">'+x.t+'</div><div class="d">'+x.d+'</div><div class="acts">'+x.acts.map((a,j)=>'<button class="btn'+(j===0?' pri':'')+'" data-i="'+i+'" data-a="'+a+'">'+a+'</button>').join('')+'</div></div></div>').join('');
+  const toast = document.getElementById('toast');
+  box.addEventListener('click', e=>{
+    const b = e.target.closest('button'); if(!b) return;
+    const el = document.getElementById('is'+b.dataset.i);
+    if (el.classList.contains('done')) return;
+    el.classList.add('done');
+    el.querySelector('.t').insertAdjacentHTML('beforeend',' <span class="ok" style="font-weight:400">— '+b.dataset.a+'</span>');
+    open--; document.getElementById('kOpen').textContent = open; document.getElementById('tabCount').textContent = '('+open+')';
+    toast.textContent = 'Записано (демо — нищо не се променя)'; toast.classList.add('on'); setTimeout(()=>toast.classList.remove('on'),1600);
+  });
+  document.querySelectorAll('.tab').forEach(t=>t.addEventListener('click',()=>{
+    document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x===t));
+    document.getElementById('viewCheck').classList.toggle('hidden', t.dataset.v!=='check');
+    document.getElementById('viewList').classList.toggle('hidden', t.dataset.v!=='list');
+  }));
+</script>
+</body>
+</html>
