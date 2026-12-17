@@ -39,6 +39,14 @@ describe('сметката', () => {
   ])('%s %s–%s = %i мин', (d, a, b, ot) => {
     expect(calc.calc(d, a, b).ot).toBe(ot);
   });
+  it('индивидуално работно време 15:00–19:00 + обяд при 8+ ч', () => {
+    const s = { from: '15:00', to: '19:00' };
+    expect(calc.calc('2026-11-02', '10:00', '19:00', s).ot).toBe(240); // 5 ч преди − 1 ч обяд
+    expect(calc.calc('2026-11-02', '10:00', '17:00', s).ot).toBe(300); // 7 ч тракнати → без обяд
+    expect(calc.calc('2026-11-02', '15:00', '19:00', s).ot).toBe(0);
+    expect(calc.calc('2026-11-02', '10:00', '20:00').ot).toBe(60);       // стандартно — без промяна
+    expect(calc.deduction({ kind: 'late', date: '2026-11-02', at: '16:00' }, s).minutes).toBe(60);
+  });
   it('православен Великден', () => {
     expect(calc.easter(2026)).toBe('2026-04-12');
     expect(calc.easter(2027)).toBe('2027-05-02');
@@ -77,12 +85,19 @@ describe('GET /api/overtime', () => {
 
 describe('POST /api/overtime', () => {
   const ok = { date: '2026-10-08', from: '19:00', to: '22:30', client: 'Клиент А', kind: 'Събитие', note: 'репортаж', comp: 'pay' };
+  it('човек на 4 часа (15–19): 10–19 → 4 ч (5 ч − 1 ч обяд)', async () => {
+    mockDb.queryOne.mockResolvedValueOnce({ work_from: '15:00', work_to: '19:00' }).mockResolvedValueOnce({ id: 6 });
+    const res = await request(app).post('/api/overtime').set('Cookie', member)
+      .send({ ...ok, from: '10:00', to: '19:00' });
+    expect(res.status).toBe(200);
+    expect(res.body.ot_minutes).toBe(240);
+  });
   it('записва със сметнатите от сървъра минути', async () => {
-    mockDb.queryOne.mockResolvedValueOnce({ id: 5 });
+    mockDb.queryOne.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 5 }); // без работно време → 10–19
     const res = await request(app).post('/api/overtime').set('Cookie', member).send({ ...ok, ot_minutes: 9999 });
     expect(res.status).toBe(200);
     expect(res.body.ot_minutes).toBe(210);
-    const [sql, p] = mockDb.queryOne.mock.calls[0];
+    const [sql, p] = mockDb.queryOne.mock.calls[1];
     expect(sql).toMatch(/INSERT INTO overtime_entries/);
     expect(p).toEqual([MEMBER_USER.id, '2026-10-08', '19:00', '22:30', 210, 210, 'Клиент А', 'Събитие', 'репортаж', 'pay']);
   });
@@ -254,7 +269,7 @@ describe('минус време (overtime_deductions)', () => {
     expect((await request(app).delete('/api/overtime/deductions/1').set('Cookie', member)).status).toBe(403);
   });
   it('админ записва — минутите ги смята сървърът', async () => {
-    mockDb.queryOne.mockResolvedValueOnce({ id: 2 }).mockResolvedValueOnce({ id: 11 });
+    mockDb.queryOne.mockResolvedValueOnce({ id: 2 }).mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 11 });
     const res = await request(app).post('/api/overtime/deductions').set('Cookie', admin)
       .send({ user_id: 2, date: '2026-11-18', kind: 'late', at: '12:30', minutes: 9999, note: ' след overtime ' });
     expect(res.status).toBe(200);

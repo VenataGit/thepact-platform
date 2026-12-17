@@ -11,11 +11,14 @@
 //  • Пази се и КОГА е добавен записът (created_at) — показва се като дата.
 //  • За всеки запис човекът избира как да се компенсира: плащане или почивка.
 // Сметката е в public/js/overtime-calc.js — същият файл смята и във формата.
+//  • 17.12.2026: индивидуално работно време по човек (overtime_schedules) — напр. хора на
+//    4 часа (15:00–19:00). Слага го админът/пуснатият от „🕘 Работно време" в админ изгледа.
+//    Няма ред → 10:00–19:00. Важи за новите записи (старите си пазят сметнатите минути).
 const express = require('express');
 const router = express.Router();
 const { query, queryOne, execute } = require('../db/pool');
 const { requireAuth, requireAdmin, requireMiniAdmin, isOwnerEmail } = require('../middleware/auth');
-const { calc, deduction } = require('../../public/js/overtime-calc');
+const { calc, deduction, schedule } = require('../../public/js/overtime-calc');
 
 const KINDS = ['Снимки', 'Пътуване', 'Събитие', 'Монтаж', 'Техника / подготовка', 'Друго'];
 const COMP = ['pay', 'rest'];
@@ -82,6 +85,14 @@ function ensureSchema() {
           granted_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
           granted_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )`))
+      .then(() => execute(`
+        CREATE TABLE IF NOT EXISTS overtime_schedules (
+          user_id    INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+          work_from  TEXT NOT NULL,
+          work_to    TEXT NOT NULL,
+          set_by     INTEGER REFERENCES users(id) ON DELETE SET NULL,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )`))
       .catch((err) => { schemaReady = null; throw err; });
   }
   return schemaReady;
@@ -103,6 +114,11 @@ async function requireManager(req, res, next) {
     console.error('[overtime] access check', err.message);
     res.status(500).json({ error: 'Грешка при проверка на достъпа' });
   }
+}
+// Работното време на човека → { from, to } или null (= 10:00–19:00).
+async function getSchedule(userId) {
+  const r = await queryOne('SELECT work_from, work_to FROM overtime_schedules WHERE user_id = $1', [userId]);
+  return r ? { from: r.work_from, to: r.work_to } : null;
 }
 const sofiaToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Sofia' }).format(new Date());
 const validDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ''));
@@ -149,7 +165,8 @@ router.get('/', requireAuth, async (req, res) => {
            OR u.id IN (SELECT user_id FROM overtime_deductions WHERE deleted_at IS NULL)
         ORDER BY u.name`
     ) : [];
-    res.json({ admin, scope: all ? 'all' : 'mine', entries: rows, deductions, people, kinds: KINDS });
+    const mySchedule = await getSchedule(req.user.userId);
+    res.json({ admin, scope: all ? 'all' : 'mine', entries: rows, deductions, people, kinds: KINDS, my_schedule: mySchedule });
   } catch (err) {
     console.error('[overtime] list', err.message);
     res.status(500).json({ error: 'Грешка при зареждане' });
@@ -169,10 +186,11 @@ router.post('/', requireAuth, async (req, res) => {
     const note = String(b.note || '').trim().slice(0, 4000);
     const comp = COMP.includes(b.comp) ? b.comp : null;
 
-    const r = calc(date, from, to);
+    const sched = await getSchedule(req.user.userId);
+    const r = calc(date, from, to, sched);
     if (r.error) return res.status(400).json({ error: r.error });
     if (date > sofiaToday()) return res.status(400).json({ error: 'Датата е в бъдещето — overtime се въвежда след като е изработен.' });
-    if (!r.ot) return res.status(400).json({ error: 'Целият интервал е в работно време (10:00–19:00) — няма overtime.' });
+    if (!r.ot) return res.status(400).json({ error: 'Целият интервал е в работно време (' + schedule(sched).label + ')' + (r.lunch ? ' или е обедната почивка' : '') + ' — няма overtime.' });
     if (!client) return res.status(400).json({ error: 'Напиши за кого е бил overtime-ът.' });
     if (!note) return res.status(400).json({ error: 'Напиши накратко какво си правил.' });
     if (!comp) return res.status(400).json({ error: 'Избери: плащане или почивка.' });
@@ -353,6 +371,56 @@ router.put('/digest-settings', requireAuth, requireAdmin, async (req, res) => {
   }
 });
 
+// ---------- Работно време по човек (Венци, 17.12.2026) — админ / пуснат ----------
+// GET /api/overtime/schedules → { schedules: [{ user_id, name, work_from, work_to, set_by_name, updated_at }] }
+router.get('/schedules', requireAuth, requireManager, async (req, res) => {
+  try {
+    await ensureSchema();
+    const rows = await query(
+      `SELECT s.user_id, u.name, s.work_from, s.work_to, g.name AS set_by_name, s.updated_at
+         FROM overtime_schedules s
+         JOIN users u ON u.id = s.user_id
+         LEFT JOIN users g ON g.id = s.set_by
+        ORDER BY u.name`
+    );
+    res.json({ schedules: rows });
+  } catch (err) {
+    console.error('[overtime] schedules list', err.message);
+    res.status(500).json({ error: 'Грешка при зареждане' });
+  }
+});
+
+// PUT /api/overtime/schedules/:userId { from, to } | { reset: true } (= обратно към 10:00–19:00)
+router.put('/schedules/:userId', requireAuth, requireManager, async (req, res) => {
+  try {
+    await ensureSchema();
+    const userId = parseInt(req.params.userId, 10);
+    if (!userId) return res.status(400).json({ error: 'Невалиден човек' });
+    const b = req.body || {};
+    if (b.reset) {
+      await execute('DELETE FROM overtime_schedules WHERE user_id = $1', [userId]);
+      return res.json({ ok: true });
+    }
+    const from = String(b.from || '').slice(0, 5), to = String(b.to || '').slice(0, 5);
+    const s = schedule({ from, to });
+    if (s.label !== from.padStart(5, '0') + '–' + to.padStart(5, '0')) {
+      return res.status(400).json({ error: 'Невалидно работно време — „До" трябва да е след „От" в рамките на деня.' });
+    }
+    const u = await queryOne('SELECT id FROM users WHERE id = $1 AND is_active = TRUE', [userId]);
+    if (!u) return res.status(404).json({ error: 'Няма такъв активен човек' });
+    await execute(
+      `INSERT INTO overtime_schedules (user_id, work_from, work_to, set_by, updated_at) VALUES ($1, $2, $3, $4, NOW())
+       ON CONFLICT (user_id) DO UPDATE SET work_from = EXCLUDED.work_from, work_to = EXCLUDED.work_to,
+         set_by = EXCLUDED.set_by, updated_at = NOW()`,
+      [userId, s.label.slice(0, 5), s.label.slice(6), req.user.userId]
+    );
+    res.json({ ok: true, schedule: s.label });
+  } catch (err) {
+    console.error('[overtime] schedule set', err.message);
+    res.status(500).json({ error: 'Грешка при запис' });
+  }
+});
+
 // ---------- „Минус време" (Венци, 19.11.2026) — записва и трие само админ / пуснат ----------
 // POST /api/overtime/deductions { user_id, date, kind, at?, from?, to?, minutes?, note }
 router.post('/deductions', requireAuth, requireManager, async (req, res) => {
@@ -368,7 +436,7 @@ router.post('/deductions', requireAuth, requireManager, async (req, res) => {
       at: String(b.at || '').slice(0, 5), from: String(b.from || '').slice(0, 5), to: String(b.to || '').slice(0, 5),
       minutes: Number(b.minutes)
     };
-    const r = deduction(input);
+    const r = deduction(input, await getSchedule(userId));
     if (r.error) return res.status(400).json({ error: r.error });
     if (input.date > sofiaToday()) return res.status(400).json({ error: 'Датата е в бъдещето.' });
     const note = String(b.note || '').trim().slice(0, 4000);

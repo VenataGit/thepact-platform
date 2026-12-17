@@ -7,6 +7,12 @@
 // Overtime = времето ИЗВЪН 10:00–19:00 в делник; в събота, неделя и официален
 // празник — целият интервал. „До" < „От" = минава през полунощ, като частта след
 // полунощ се смята по правилата на следващия ден.
+//
+// Индивидуално работно време (Венци, 17.12.2026): има хора на 4 часа (напр. 15:00–19:00).
+// Админът им слага работното време в Overtime → „🕘 Работно време"; сметките приемат
+// `sched` = { from, to } (липсва → 10:00–19:00). Обяд: ако работното време е кратко (без
+// обяд в него, под 8 ч) и човекът е тракнал 8 ч или повече за деня в един запис, от
+// overtime-а се вади 1 ч обяд; под 8 ч — обяд не се вади.
 (function (root) {
   const WORK_FROM = 10 * 60, WORK_TO = 19 * 60;
   const pad = (n) => String(n).padStart(2, '0');
@@ -15,6 +21,15 @@
   const addDays = (s, n) => { const d = parseD(s); d.setUTCDate(d.getUTCDate() + n); return ymd(d); };
   const toMin = (t) => { const m = /^(\d{1,2}):(\d{2})$/.exec(String(t || '')); if (!m) return NaN; const h = +m[1], mm = +m[2]; return h < 24 && mm < 60 ? h * 60 + mm : NaN; };
   const hhmm = (m) => pad(Math.floor((m % 1440) / 60)) + ':' + pad(m % 60);
+  const LUNCH = 60, LUNCH_IF_TRACKED = 8 * 60;
+  // → { from, to, len, short, custom } в минути; невалидно/липсващо → 10:00–19:00
+  function schedule(sched) {
+    const f = sched ? toMin(sched.from) : NaN, t = sched ? toMin(sched.to) : NaN;
+    const ok = !isNaN(f) && !isNaN(t) && t > f;
+    const from = ok ? f : WORK_FROM, to = ok ? t : WORK_TO;
+    return { from, to, len: to - from, short: to - from < 8 * 60, custom: ok && (f !== WORK_FROM || t !== WORK_TO),
+      label: hhmm(from) + '–' + hhmm(to) };
+  }
 
   // Православен Великден (юлиански алгоритъм на Meeus + 13 дни за 1900–2099).
   function easter(y) {
@@ -56,7 +71,8 @@
   }
 
   // → { total, ot, parts:[{from,to,ot,label}], nextDay } или { error }
-  function calc(date, from, to) {
+  function calc(date, from, to, sched) {
+    const S = schedule(sched);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || '')) || isNaN(parseD(date))) return { error: 'Избери дата.' };
     const a = toMin(from); let b = toMin(to);
     if (isNaN(a) || isNaN(b)) return { error: 'Попълни „От" и „До".' };
@@ -69,14 +85,17 @@
       if (e <= s) continue;
       const off = dayOff(day);
       if (off) { parts.push({ from: s, to: e, ot: true, label: 'почивен ден (' + off + ')' }); continue; }
-      const ws = base + WORK_FROM, we = base + WORK_TO;
+      const ws = base + S.from, we = base + S.to;
       if (s < ws) parts.push({ from: s, to: Math.min(e, ws), ot: true, label: 'преди работно време' });
       if (e > ws && s < we) parts.push({ from: Math.max(s, ws), to: Math.min(e, we), ot: false, label: 'редовно работно време' });
       if (e > we) parts.push({ from: Math.max(s, we), to: e, ot: true, label: 'след работно време' });
     }
     const real = parts.filter((p) => p.to > p.from);
-    const ot = real.filter((p) => p.ot).reduce((sum, p) => sum + p.to - p.from, 0);
-    return { total: b - a, ot, parts: real, nextDay };
+    let ot = real.filter((p) => p.ot).reduce((sum, p) => sum + p.to - p.from, 0);
+    // обяд — само при кратко работно време, делник и тракнати поне 8 ч
+    let lunch = 0;
+    if (S.short && ot > 0 && b - a >= LUNCH_IF_TRACKED && !dayOff(date)) { lunch = Math.min(LUNCH, ot); ot -= lunch; }
+    return { total: b - a, ot, parts: real, nextDay, lunch, sched: S.label };
   }
 
   // „Минус време" (Венци, 19.11.2026): админът записва на човек закъснение, тръгване по-рано,
@@ -87,8 +106,9 @@
   //   other   — minutes (ръчно)
   // → { minutes, label } или { error }
   const DED_KINDS = { late: 'Закъснение', early: 'Тръгнал по-рано', absence: 'Отсъствие', other: 'Друго' };
-  function deduction(o) {
+  function deduction(o, sched) {
     o = o || {};
+    const S = schedule(sched), WF = S.from, WT = S.to, F = hhmm(WF), T = hhmm(WT);
     const kind = o.kind;
     if (!DED_KINDS[kind]) return { error: 'Избери тип.' };
     if (!/^\d{4}-\d{2}-\d{2}$/.test(String(o.date || '')) || isNaN(parseD(o.date))) return { error: 'Избери дата.' };
@@ -103,21 +123,21 @@
       const a = toMin(o.at);
       if (isNaN(a)) return { error: kind === 'late' ? 'Кога е дошъл?' : 'Кога си е тръгнал?' };
       if (kind === 'late') {
-        if (a <= WORK_FROM) return { error: 'Преди 10:00 не е закъснение.' };
-        return { minutes: Math.min(a, WORK_TO) - WORK_FROM, label: 'дошъл в ' + hhmm(a) + ' вместо 10:00' };
+        if (a <= WF) return { error: 'Преди ' + F + ' не е закъснение.' };
+        return { minutes: Math.min(a, WT) - WF, label: 'дошъл в ' + hhmm(a) + ' вместо ' + F };
       }
-      if (a >= WORK_TO) return { error: 'След 19:00 не е тръгване по-рано.' };
-      return { minutes: WORK_TO - Math.max(a, WORK_FROM), label: 'тръгнал в ' + hhmm(a) + ' вместо 19:00' };
+      if (a >= WT) return { error: 'След ' + T + ' не е тръгване по-рано.' };
+      return { minutes: WT - Math.max(a, WF), label: 'тръгнал в ' + hhmm(a) + ' вместо ' + T };
     }
     const f = toMin(o.from), t = toMin(o.to);
     if (isNaN(f) || isNaN(t)) return { error: 'Попълни „От" и „До".' };
     if (t <= f) return { error: '„До" трябва да е след „От".' };
-    const overlap = Math.max(0, Math.min(t, WORK_TO) - Math.max(f, WORK_FROM));
-    if (!overlap) return { error: 'Интервалът е извън работното време (10:00–19:00).' };
+    const overlap = Math.max(0, Math.min(t, WT) - Math.max(f, WF));
+    if (!overlap) return { error: 'Интервалът е извън работното време (' + F + '–' + T + ').' };
     return { minutes: Math.min(overlap, 8 * 60), label: 'отсъствал ' + hhmm(f) + '–' + hhmm(t) };
   }
 
-  const api = { calc, dayOff, holidays, easter, hhmm, toMin, addDays, deduction, DED_KINDS };
+  const api = { calc, schedule, dayOff, holidays, easter, hhmm, toMin, addDays, deduction, DED_KINDS };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.OvertimeCalc = api;
 })(typeof window !== 'undefined' ? window : this);
