@@ -36,6 +36,7 @@ function canSeeOvertime() {
 function populateMore(el) {
   const owner = isPlatformOwner();
   const adminItems = owner ? `
+      <a class="nav-dropdown__item" href="#/jarvis" onclick="closeAllDropdowns()">Jarvis</a>
       ${isPageOff('content') ? '' : `<a class="nav-dropdown__item" href="#/content" onclick="closeAllDropdowns()">Content агент</a>`}
       ${isPageOff('strategy') ? '' : `<a class="nav-dropdown__item" href="#/strategy" onclick="closeAllDropdowns()">Контент стратегия</a>`}
       <a class="nav-dropdown__item" href="#/admin" onclick="return sgOpenSettings(event)">Настройки</a>` : '';

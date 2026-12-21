@@ -31,6 +31,17 @@ async function whoAmI() {
       WHERE LOWER(email) = ANY($1::text[]) AND active ORDER BY person_id LIMIT 1`,
     [config.ADMIN_EMAILS]
   );
+  // Basecamp понякога връща имейлите маскирани (k••••@…) → тогава търсим по името
+  // на собственика от users (21.12.2026: брифингът гърмеше точно заради това).
+  if (!row) {
+    const byName = await queryOne(
+      `SELECT p.person_id, p.name, p.attachable_sgid FROM bc_people p
+         JOIN users u ON LOWER(TRIM(u.name)) = LOWER(TRIM(p.name))
+        WHERE LOWER(u.email) = ANY($1::text[]) AND p.active ORDER BY p.person_id LIMIT 1`,
+      [config.ADMIN_EMAILS]
+    );
+    if (byName) return byName;
+  }
   if (!row) {
     throw new Error('Няма Basecamp профил за админа в bc_people — пусни синхронизация на екипа (Админ → Екип и роли).');
   }

@@ -37,7 +37,7 @@ function router() {
   }
 
   // Content агент и Контент стратегия — засега само за собственика (Венци, 19.11.2026).
-  if ((page === 'content' || page === 'strategy') && currentUser && !currentUser.is_owner) {
+  if ((page === 'content' || page === 'strategy' || page === 'jarvis') && currentUser && !currentUser.is_owner) {
     if (typeof showToast === 'function') showToast('Тази страница засега е достъпна само за администратора.', 'error', 4000);
     location.hash = '#/dashboard';
     return;
@@ -90,6 +90,8 @@ function router() {
     case 'my-settings': return renderMySettings(el);
     // Активни клиенти — основата за клиентите (Венци, 10.12.2026).
     case 'active-clients': return renderActiveClients(el, parts[1] || null);
+    // Jarvis — гласов/текстов асистент, само за собственика (Венци, 21.12.2026).
+    case 'jarvis': return renderJarvis(el);
     case 'processes': return renderProcesses(el, parts[1] || null, parts[2] || null);
     default: return renderDashboard(el);
   }

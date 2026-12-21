@@ -1,7 +1,7 @@
 // PM Agent API — само за админ (Венци). Фаза 0/1: sync + одит + журнал.
 const express = require('express');
 const router = express.Router();
-const { requireAuth, requireAdmin } = require('../middleware/auth');
+const { requireAuth, requireAdmin, requireOwner } = require('../middleware/auth');
 const { query, queryOne } = require('../db/pool');
 const { runSync, snapshotCounts, syncInProgress } = require('../services/pm-agent/snapshot');
 const { collect, narrate, markTold } = require('../services/pm-agent/briefing');
@@ -9,6 +9,7 @@ const { runAudit } = require('../services/pm-agent/audit');
 const { handleChatMessage, chatHistoryForUi, resetChat, isChatBusy } = require('../services/pm-agent/chat');
 const { approveProposal, rejectProposal } = require('../services/pm-agent/actions');
 const { runDigest, runWatchdog } = require('../services/pm-agent/digest');
+const jarvis = require('../services/pm-agent/jarvis');
 
 router.use(requireAuth, requireAdmin);
 
@@ -179,6 +180,29 @@ router.post('/voice/ask', express.json({ limit: '64kb' }), async (req, res) => {
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
+});
+
+// ---------- Jarvis (#/jarvis, 21.12.2026) — само за собственика ----------
+// Без tool use (минава през абонамента): контекстът от снапшота се подава наготово.
+
+// POST /api/agent/jarvis/analyze → { text, snapshot_age_minutes }
+router.post('/jarvis/analyze', requireOwner, async (req, res) => {
+  try {
+    const ageMin = await freshenIfStale();
+    const text = await jarvis.analyze();
+    res.json({ text, snapshot_age_minutes: ageMin });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// POST /api/agent/jarvis/ask { text, history:[{role,text}] } → { text }
+router.post('/jarvis/ask', requireOwner, express.json({ limit: '256kb' }), async (req, res) => {
+  const text = String((req.body && req.body.text) || '').trim();
+  if (!text) return res.status(400).json({ error: 'Празен въпрос.' });
+  if (text.length > 4000) return res.status(400).json({ error: 'Твърде дълъг въпрос.' });
+  try {
+    const answer = await jarvis.ask(text, req.body.history);
+    res.json({ text: answer });
+  } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
 // ---------- Дайджест / watchdog (Фаза 4) ----------
