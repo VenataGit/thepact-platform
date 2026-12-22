@@ -92,7 +92,9 @@ function countPlanVideos(html, title) {
     .replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&');
   const nums = new Set();
   text.split('\n').forEach((line) => {
-    const m = (isStatic ? STATIC_HEAD : PLAN_HEAD).exec(line);
+    const head = isStatic ? STATIC_HEAD : PLAN_HEAD;
+    // статус с главни букви отпред: „КАЧЕНО - Статичен Пост 1“, „ГОТОВО: Видео 3 - …“
+    const m = head.exec(line) || head.exec(line.replace(/^\s*[A-ZА-ЯЁ][A-ZА-ЯЁ0-9 /!.]{2,}\s*[-–—:]\s*/, ''));
     if (!m) return;
     if (/англ|english|превод|(^|[^A-Za-z])(EN|ENG)([^A-Za-z]|$)/i.test(m[2])) return;
     if (/^[ХXх x\s.,]*$/.test(m[2]) && m[2].trim()) return; // „ХХХ“ — още не е разписано

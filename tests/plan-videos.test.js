@@ -35,3 +35,8 @@ test('статични постове: брои постовете вътре (�
   expect(countPlanVideos('<div>Видео 1 - А<br>Видео 2 - Б</div>', 'Fornetti - статични постове (декември)')).toBe(2);
   expect(countPlanVideos('<div>Описание: само един</div>', 'ReShape - Статичен Пост - Пожелание')).toBeNull();
 });
+
+test('статус с главни букви отпред („КАЧЕНО - Статичен Пост 1“) не пречи', () => {
+  expect(countPlanVideos('<p><strong>КАЧЕНО - Статичен Пост 1</strong><br>Статичен Пост 2</p>', 'Rosberg КП-1 - Статични Постове')).toBe(2);
+  expect(countPlanVideos('<div>ГОТОВО: Видео 1 - А<br>Видео 2 - Б<br>ВИДЕО 3 - В</div>', 'Клиент КП-2')).toBe(3);
+});
