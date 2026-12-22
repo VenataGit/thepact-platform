@@ -69,14 +69,30 @@ function isPlanTitle(title) {
   return /КП/i.test(t) && !/статич/i.test(t) && !/(^|[^\p{L}])(видео|video)\s*\d/iu.test(t);
 }
 
+// Карта за статични постове (Венци, 22.12.2026: „да не се брои за 1 задача, а за
+// колкото постове има вътре“) — „X КП-1 - Статични Постове“, „Fornetti - статични
+// постове (декември)“. Отделен пост („ReShape - Статичен Пост - …“) няма номерирани
+// заглавия вътре → остава 1.
+function isStaticTitle(title) {
+  const t = String(title || '');
+  return /статич/i.test(t) && !/(^|[^\p{L}])(видео|video)\s*\d/iu.test(t);
+}
+
+// Постовете в такава карта: „Статичен Пост 1 …“, „Пост 1 - …“, а някои карти ги
+// наричат „Видео 1 - …“ (Fornetti декември). Броят се различните номера; празно
+// „Пост 3 -“ се брои (така са разписани), „Пост 3 - ХХХ“ — не.
+const STATIC_HEAD = /^\s*(?:статичен\s+пост|пост|post|видео|video)\s*№?\s*(\d{1,3})(?!\d)\s*[-–—:.]?\s*(.*)$/i;
+const PLAN_HEAD = /^\s*(?:видео|video)\s*№?\s*(\d{1,3})(?!\d)\s*[-–—:.]?\s*(.*)$/i;
+
 function countPlanVideos(html, title) {
-  if (!isPlanTitle(title)) return null;
+  const isStatic = isStaticTitle(title);
+  if (!isStatic && !isPlanTitle(title)) return null;
   const text = String(html || '')
     .replace(/<br\s*\/?>/gi, '\n').replace(/<\/(div|p|li|h\d|blockquote)>/gi, '\n')
     .replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&');
   const nums = new Set();
   text.split('\n').forEach((line) => {
-    const m = /^\s*(?:видео|video)\s*№?\s*(\d{1,3})(?!\d)\s*[-–—:.]?\s*(.*)$/i.exec(line);
+    const m = (isStatic ? STATIC_HEAD : PLAN_HEAD).exec(line);
     if (!m) return;
     if (/англ|english|превод|(^|[^A-Za-z])(EN|ENG)([^A-Za-z]|$)/i.test(m[2])) return;
     if (/^[ХXх x\s.,]*$/.test(m[2]) && m[2].trim()) return; // „ХХХ“ — още не е разписано
@@ -87,7 +103,7 @@ function countPlanVideos(html, title) {
 
 // След отметката (на заден план — кликът не чака Basecamp): брои видеата в картата.
 function fillVideos(projectId, cardId, title) {
-  if (!projectId || !isPlanTitle(title)) return;
+  if (!projectId || !(isPlanTitle(title) || isStaticTitle(title))) return;
   (async () => {
     const { getServiceAuth } = require('../services/basecamp-token');
     const bc = require('../services/basecamp');
@@ -750,5 +766,6 @@ router.delete('/settings/absences/:id', requireAuth, requireAdmin, async (req, r
 
 module.exports = router;
 module.exports.countPlanVideos = countPlanVideos;
+module.exports.isStaticTitle = isStaticTitle;
 module.exports.absentWorkDays = absentWorkDays;
 module.exports.workDaysBetween = workDaysBetween;

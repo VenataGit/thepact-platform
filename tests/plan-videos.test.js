@@ -8,13 +8,12 @@ test('брои различните „Видео N“, без статични 
   expect(countPlanVideos(html, 'Клиент КП-1')).toBe(3);
 });
 
-test('карта на отделно видео или статични постове → null (една задача)', () => {
+test('карта на отделно видео → null (една задача)', () => {
   expect(countPlanVideos('<div>Видео 1 - А</div>', 'Клиент КП-1 - Видео 1 - А')).toBeNull();
-  expect(countPlanVideos('<div>Статичен Пост 1</div>', 'Клиент КП-1 - Статични Постове')).toBeNull();
+  expect(countPlanVideos('<div>Статичен Пост 1</div>', 'Клиент - Статичен Пост - Коледа')).toBe(1);
 });
 
-test('само КП карти; статичните постове не се броят, дори да пише „Видео N“ вътре', () => {
-  expect(countPlanVideos('<div>Видео 1 - А<br>Видео 2 - Б</div>', 'Fornetti - статични постове (декември)')).toBeNull();
+test('само КП карти за видеата; не-КП карта с „Видео N“ вътре → null', () => {
   expect(countPlanVideos('<div>Видео 1 - А<br>Видео 2 - Б</div>', 'ReShape - видеа в клиника')).toBeNull();
 });
 
@@ -28,4 +27,11 @@ test('отсъствия: само работните дни в месеца, б
     { date_from: '2026-12-24', date_to: '2026-12-27' }, // празници + уикенд → 0
   ];
   expect(absentWorkDays(abs, '2026-12-01', '2026-12-31')).toBe(6);
+});
+
+test('статични постове: брои постовете вътре (Статичен Пост N / Пост N / Видео N)', () => {
+  expect(countPlanVideos('<div>Статичен Пост 1<br>Статичен Пост 2 за Instagram - Коледа<br>Статичен Пост 2 (EN)</div>', 'Rosberg КП-1 - Статични Постове')).toBe(2);
+  expect(countPlanVideos('<div>Пост 1 -<br>Пост 2 - Понеделник<br>Пост 3 - ХХХ</div>', 'Fornetti - статични постове (ноември)')).toBe(2);
+  expect(countPlanVideos('<div>Видео 1 - А<br>Видео 2 - Б</div>', 'Fornetti - статични постове (декември)')).toBe(2);
+  expect(countPlanVideos('<div>Описание: само един</div>', 'ReShape - Статичен Пост - Пожелание')).toBeNull();
 });
