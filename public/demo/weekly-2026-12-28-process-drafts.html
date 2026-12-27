@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="bg">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex">
+<title>Демо С5.1: Процеси — чернови от срещата, чакат одобрение</title>
+<style>
+  :root { --bg:#111a1e; --card:#1b2930; --panel:rgba(255,255,255,.05); --border:#1e3040;
+          --text:#e6e6e6; --sec:#9aa7ad; --dim:#66798a; --green:#46a374; --amber:#f5a623; --red:#e5534b; --blue:#4a9fe0; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); font-size:15px; line-height:1.45; }
+  button { font:inherit; color:inherit; }
+  header { padding:10px 24px; background:var(--card); border-bottom:1px solid var(--border); display:flex; gap:12px; align-items:center; flex-wrap:wrap; position:sticky; top:0; z-index:30; }
+  header h1 { font-size:15px; }
+  .badge { font-size:11px; padding:2px 8px; border-radius:10px; background:rgba(245,166,35,.15); color:var(--amber); }
+  .tabs { display:flex; gap:6px; margin-left:auto; }
+  .tab { padding:5px 12px; border-radius:8px; cursor:pointer; color:var(--sec); border:1px solid transparent; background:none; font-size:13px; }
+  .tab.on { background:rgba(255,255,255,.08); color:var(--text); border-color:rgba(255,255,255,.12); }
+  .wrap { max-width:1800px; margin:14px auto 40px; padding:0 20px; display:grid; grid-template-columns:1.6fr 1fr; gap:14px; }
+  .panel { background:var(--panel); border-radius:15px; padding:20px 24px; min-width:0; }
+  .full { grid-column:1 / -1; }
+  h2 { font-size:20px; margin-bottom:4px; }
+  h3 { font-size:15px; margin:16px 0 8px; }
+  .lead { color:var(--sec); margin-bottom:14px; }
+  .explain { background:var(--card); border:1px solid var(--border); border-left:3px solid var(--amber); border-radius:10px; padding:10px 14px; color:var(--sec); margin-bottom:12px; }
+  .explain b { color:var(--text); }
+  .kpis { display:flex; gap:10px; flex-wrap:wrap; margin:12px 0 14px; }
+  .kpi { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:10px 14px; min-width:150px; }
+  .kpi .n { font-size:24px; font-weight:700; }
+  .kpi .l { font-size:12.5px; color:var(--sec); }
+  .btn { background:rgba(255,255,255,.06); border:1px solid rgba(255,255,255,.12); border-radius:8px; padding:5px 12px; cursor:pointer; font-size:13px; }
+  .btn:hover { background:rgba(255,255,255,.12); }
+  .btn.pri { background:var(--green); border-color:var(--green); color:#fff; font-weight:600; }
+  .btn.no { color:var(--red); }
+  .ok { color:var(--green); } .warn { color:var(--amber); } .bad { color:var(--red); } .dim { color:var(--dim); }
+  .draft { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:14px 16px; margin-bottom:12px; }
+  .draft .top { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  .draft .t { font-weight:600; font-size:15.5px; }
+  .pill { font-size:11.5px; padding:2px 8px; border-radius:10px; background:rgba(74,159,224,.15); color:var(--blue); }
+  .pill.new { background:rgba(70,163,116,.15); color:var(--green); }
+  .pill.src { background:rgba(255,255,255,.07); color:var(--sec); }
+  .diff { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:10px; }
+  .side { border-radius:9px; padding:9px 12px; font-size:14px; }
+  .side .h { font-size:11.5px; font-weight:700; letter-spacing:.04em; margin-bottom:4px; }
+  .old { background:rgba(229,83,75,.08); border:1px solid rgba(229,83,75,.25); }
+  .old .h { color:var(--red); }
+  .nw { background:rgba(70,163,116,.08); border:1px solid rgba(70,163,116,.3); }
+  .nw .h { color:var(--green); }
+  .side ul { margin-left:18px; } .side li { margin:2px 0; }
+  .acts { display:flex; gap:7px; margin-top:10px; flex-wrap:wrap; align-items:center; }
+  .quote { font-size:13px; color:var(--sec); border-left:2px solid var(--border); padding-left:9px; margin-top:8px; font-style:italic; }
+  .draft.done { opacity:.5; } .draft.done .acts .btn { display:none; }
+  .stamp { font-size:13px; font-weight:600; }
+  .flow { counter-reset:s; list-style:none; }
+  .flow li { counter-increment:s; position:relative; padding:7px 0 7px 34px; border-bottom:1px solid rgba(255,255,255,.06); color:var(--sec); font-size:14px; }
+  .flow li::before { content:counter(s); position:absolute; left:0; top:7px; width:24px; height:24px; border-radius:50%; background:rgba(255,255,255,.08); color:var(--text); font-size:12.5px; display:flex; align-items:center; justify-content:center; }
+  .flow li b { color:var(--text); }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { text-align:left; padding:7px 8px; border-bottom:1px solid rgba(255,255,255,.07); vertical-align:top; }
+  th { color:var(--dim); font-weight:600; font-size:12.5px; }
+  .hidden { display:none; }
+  .toast { position:fixed; bottom:20px; left:50%; transform:translateX(-50%); background:var(--green); color:#fff; padding:8px 16px; border-radius:8px; font-size:13px; opacity:0; transition:.3s; pointer-events:none; }
+  .toast.on { opacity:1; }
+  @media (max-width:1000px){ .wrap{grid-template-columns:1fr} .diff{grid-template-columns:1fr} }
+</style>
+</head>
+<body>
+<header>
+  <h1>📖 Процеси</h1>
+  <span class="badge">ДЕМО С5.1 — измислени данни</span>
+  <div class="tabs">
+    <button class="tab" data-v="list">Всички процеси</button>
+    <button class="tab on" data-v="drafts">📝 Чернови <span class="warn" id="tabCount">(6)</span></button>
+  </div>
+</header>
+
+<div class="wrap" id="viewDrafts">
+  <div class="panel">
+    <h2>📝 Чернови — чакат одобрение</h2>
+    <p class="lead">Промените, които още не са правило. Нищо не влиза в процесите, докато Венци (или мини админ) не натисне „Одобри“. Одобрено = нова версия на процеса, както днес.</p>
+    <div class="explain">Източник на този пакет: <b>срещата от 26.12 за нов клиент и настоящи клиенти</b> (записка 002, транскрипцията е в папката „Записки за процесите“). Claude е сравнил записката с процесите в платформата и е направил по една чернова за всяка разлика. Всяка чернова показва <b>какво пише сега</b> и <b>какво казахме на срещата</b>, с откъс от записката (в демото — примерен текст).</div>
+    <div class="kpis">
+      <div class="kpi"><div class="n" id="kLeft">6</div><div class="l">чакат</div></div>
+      <div class="kpi"><div class="n ok" id="kOk">0</div><div class="l">одобрени</div></div>
+      <div class="kpi"><div class="n bad" id="kNo">0</div><div class="l">отхвърлени</div></div>
+      <div class="kpi"><div class="n">40</div><div class="l">дни от последната промяна</div></div>
+    </div>
+    <div id="drafts"></div>
+  </div>
+
+  <div class="panel">
+    <h2>Как работи</h2>
+    <ol class="flow">
+      <li><b>Източник:</b> записка от среща (листът „Цялостно разписване на процеси“) или нова автоматизация от dev опашката.</li>
+      <li><b>Claude прави чернова</b> — същият процес, отбелязан „чернова“. Старият текст остава в сила.</li>
+      <li><b>Сигнал в Basecamp</b> до Венци: „6 чернови от срещата 26.12 — 3 минути“. Линк директно тук.</li>
+      <li><b>Одобри / Промени / Отхвърли.</b> Одобри = нова версия (историята стои, може да се върне).</li>
+      <li><b>„📖 Как се прави“ и чеклистите по роля</b> показват новото още същия ден.</li>
+    </ol>
+    <h3>Какво НЕ прави</h3>
+    <ul style="margin-left:18px;color:var(--sec);font-size:14px">
+      <li>Не пише в процесите само — само чернова.</li>
+      <li>Не пипа Basecamp и автоматизациите.</li>
+      <li>Редакцията остава само за admin / mini_admin.</li>
+    </ul>
+    <h3>Отворени въпроси от срещата</h3>
+    <table>
+      <tr><th>#</th><th>Въпрос</th><th>Става чернова, когато…</th></tr>
+      <tr><td>1</td><td>Срок за първите 1–2 видеа</td><td class="dim">решиш</td></tr>
+      <tr><td>2</td><td>Клиентът не одобри до срок — вариант 1 или 2</td><td class="dim">решиш</td></tr>
+      <tr><td>3</td><td>Кои клиенти са за теста на „Onboarding update“</td><td class="dim">решиш</td></tr>
+    </table>
+    <p class="dim" style="font-size:12.5px;margin-top:10px">Въпросите не стават правило сами — само след отговор.</p>
+  </div>
+</div>
+
+<div class="wrap hidden" id="viewList">
+  <div class="panel full">
+    <h2>Всички процеси</h2>
+    <p class="lead">Както днес. Процесите с чернова имат знак 📝.</p>
+    <table id="plist"></table>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const DRAFTS = [
+  { id:1, proc:'#21 / #29 Онбординг на нов клиент', kind:'change', who:'Акаунт',
+    old:['Срещата за онбординг се насрочва след подписа (без срок).','Срещата: запознаване и въпросник.'],
+    nw:['Срещата е до 5 работни дни от подписа; клиентът получава 3 слота още същия ден.','Втора част на срещата: Методология + Начин на работа, после изпратени писмено.'],
+    q:'„…до пет работни дни, даваме три слота и поканата тръгва същия ден“' },
+  { id:2, proc:'#30 Въпросник „Започни тук“', kind:'change', who:'Акаунт',
+    old:['Срок за клиента — не е решен.','Напомняне след изтичане на срока.'],
+    nw:['Акаунтът напомня всеки ден, докато въпросникът не е попълнен.','Срещата за стратегията се урежда в момента на попълването.'],
+    q:'„…всеки ден, докато не го попълни — и веднага уговаряме срещата“' },
+  { id:3, proc:'#22 / #31 След въпросника', kind:'change', who:'Контент криейтър',
+    old:['Brief → Client Kickoff → първо видео след 14 работни дни.'],
+    nw:['Стратегия (формати) за 5 работни дни → среща.','Контент план за 5 работни дни → среща.'],
+    q:'„…пет дни стратегия, среща, после пет дни КП и пак среща“' },
+  { id:4, proc:'#8 Представяне на КП', kind:'change', who:'Акаунт',
+    old:['Срещата се урежда, когато КП е готов.'],
+    nw:['Срещата се уговаря 2 седмици по-рано.','Датата е 2 работни дни след срока за готов КП.'],
+    q:'„…две седмици напред, два дни след като КП трябва да е готов“' },
+  { id:5, proc:'#17 Резултати и анализ', kind:'change', who:'Контент криейтър → автоматично',
+    old:['Прави ги криейтърът, без фиксиран график.'],
+    nw:['Автоматичен анализ за 30 дни, без рекламите, топ 3 видеа.','Отделна среща 3–8 работни дни след последното видео.'],
+    q:'„…трийсет дни, без рекламите, топ три — и отделна среща за това“' },
+  { id:6, proc:'Нови процеси (4)', kind:'new', who:'—',
+    old:['Няма ги в платформата.'],
+    nw:['Бонус статична реклама при слаб резултат.','Бекъп креативи.','Среща за рекламите през седмица.','„Onboarding update“ за настоящите клиенти.'],
+    q:'Четири нови процеса — всеки става отделна чернова, ако одобриш пакета.' },
+];
+const state = {};
+function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+function render(){
+  document.getElementById('drafts').innerHTML = DRAFTS.map(d=>{
+    const st = state[d.id];
+    return `<div class="draft ${st?'done':''}">
+      <div class="top"><span class="t">${esc(d.proc)}</span>
+        <span class="pill ${d.kind==='new'?'new':''}">${d.kind==='new'?'нов процес':'промяна'}</span>
+        <span class="pill src">от срещата 26.12</span>
+        <span class="dim" style="font-size:13px">роля: ${esc(d.who)}</span></div>
+      <div class="diff">
+        <div class="side old"><div class="h">СЕГА В ПЛАТФОРМАТА</div><ul>${d.old.map(x=>'<li>'+esc(x)+'</li>').join('')}</ul></div>
+        <div class="side nw"><div class="h">ОТ СРЕЩАТА</div><ul>${d.nw.map(x=>'<li>'+esc(x)+'</li>').join('')}</ul></div>
+      </div>
+      <div class="quote">${esc(d.q)}</div>
+      <div class="acts">
+        <button class="btn pri" onclick="act(${d.id},'ok')">✓ Одобри</button>
+        <button class="btn" onclick="act(${d.id},'edit')">✎ Промени преди одобрение</button>
+        <button class="btn no" onclick="act(${d.id},'no')">✕ Отхвърли</button>
+        ${st==='ok'?'<span class="stamp ok">✓ Одобрено от Венци — нова версия</span>':''}
+        ${st==='no'?'<span class="stamp bad">✕ Отхвърлено — процесът остава както е</span>':''}
+      </div></div>`;
+  }).join('');
+  const ok = Object.values(state).filter(s=>s==='ok').length, no = Object.values(state).filter(s=>s==='no').length;
+  const left = DRAFTS.length - ok - no;
+  document.getElementById('kOk').textContent = ok;
+  document.getElementById('kNo').textContent = no;
+  document.getElementById('kLeft').textContent = left;
+  document.getElementById('tabCount').textContent = '('+left+')';
+  renderList();
+}
+function act(id, a){
+  if (a==='edit'){ toast('В истинската страница: отваря черновата за редакция'); return; }
+  state[id] = a; render();
+  toast(a==='ok' ? 'Одобрено — процесът е с нова версия' : 'Отхвърлено — нищо не се променя');
+}
+function toast(t){ const el=document.getElementById('toast'); el.textContent=t; el.classList.add('on'); setTimeout(()=>el.classList.remove('on'),1800); }
+function renderList(){
+  const rows = [
+    ['Акаунт','Онбординг на нов клиент',1],['Акаунт','Въпросник „Започни тук“',2],['Контент криейтър','Brief / Client Kickoff',3],
+    ['Акаунт','Представяне на КП пред клиента',4],['Контент криейтър','Резултати и анализ след публикуване',5],
+    ['Контент криейтър','Контент план — 10 идеи',0],['Видео','Насрочване на снимки',0],['Монтаж','Изпращане към клиента и корекции',0]];
+  document.getElementById('plist').innerHTML = '<tr><th>Отдел</th><th>Процес</th><th>Състояние</th></tr>' + rows.map(r=>{
+    const st = r[2] ? state[r[2]] : null;
+    const s = !r[2] ? '<span class="dim">без чернова</span>' : st==='ok' ? '<span class="ok">✓ нова версия</span>' : st==='no' ? '<span class="dim">остава</span>' : '<span class="warn">📝 чернова чака</span>';
+    return `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${s}</td></tr>`; }).join('');
+}
+document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x===b));
+  document.getElementById('viewDrafts').classList.toggle('hidden', b.dataset.v!=='drafts');
+  document.getElementById('viewList').classList.toggle('hidden', b.dataset.v!=='list');
+});
+render();
+</script>
+</body>
+</html>
