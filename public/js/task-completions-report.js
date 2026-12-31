@@ -353,13 +353,43 @@ function tcRenderByUser() {
 
 // ---------- списък + „👥 N" разгъване ----------
 
+// Сортиране на списъка (Венци, 31.12.2026): клик по „Кога“, „Човек“, „Отдел“, „Задача“, „👥“;
+// втори клик обръща. „Задача“ е по азбучен ред с числата като числа (Видео 2 преди Видео 10),
+// така еднаквите заглавия застават едно под друго.
+const TC_ITEM_SORTS = {
+  when: (it) => new Date(it.occurred_at).getTime(),
+  name: (it) => it.name || '',
+  department: (it) => it.department || '',
+  title: (it) => String(it.title || '').replace(/\s+/g, ' ').trim(),
+  team: (it) => (it.others || []).length,
+};
+
+function tcSortItems(items) {
+  const s = _tcState.itemSort || { key: 'when', dir: -1 };
+  const f = TC_ITEM_SORTS[s.key] || TC_ITEM_SORTS.when;
+  const when = TC_ITEM_SORTS.when;
+  return items.slice().sort((a, b) => {
+    const x = f(a), y = f(b);
+    const c = typeof x === 'string' ? x.localeCompare(y, 'bg', { numeric: true, sensitivity: 'base' }) : x - y;
+    return c * s.dir || when(b) - when(a);
+  });
+}
+
+function tcItemTh(key, label, title) {
+  const s = _tcState.itemSort || { key: 'when', dir: -1 };
+  const arrow = s.key === key ? (s.dir > 0 ? ' ▲' : ' ▼') : '';
+  return '<th class="tc-isort" data-isort="' + key + '" style="cursor:pointer;user-select:none"' + (title ? ' title="' + title + '"' : '') + '>' + label + arrow + '</th>';
+}
+
 function tcRenderItems() {
   const data = _tcState.data;
   const all = (data && data.items) || [];
-  const items = all.filter((it) => tcItemVisible(it) && (!_tcState.person || it.user_id === _tcState.person));
+  const items = tcSortItems(all.filter((it) => tcItemVisible(it) && (!_tcState.person || it.user_id === _tcState.person)));
   document.getElementById('tcItemsTitle').innerHTML = 'Готови задачи (' + items.length + ')' + tcFilterChips();
 
-  let html = '<table class="admin-table tr-table"><thead><tr><th>Кога</th><th>Човек</th><th>Отдел</th><th>Задача</th><th title="Кой още от същия отдел е цъкнал „✓ Готово&quot; по същата задача">👥</th></tr></thead><tbody>';
+  let html = '<table class="admin-table tr-table"><thead><tr>' + tcItemTh('when', 'Кога') + tcItemTh('name', 'Човек') + tcItemTh('department', 'Отдел') +
+    tcItemTh('title', 'Задача', 'По азбучен ред — еднаквите задачи застават една под друга') +
+    tcItemTh('team', '👥', 'Кой още от същия отдел е цъкнал „✓ Готово&quot; по същата задача') + '</tr></thead><tbody>';
   items.forEach((it) => {
     const idx = all.indexOf(it);
     const others = it.others || [];
@@ -389,6 +419,13 @@ function tcRenderItems() {
     ? html
     : '<div class="tr-empty">Няма отбелязани задачи за периода.</div>';
 
+  document.querySelectorAll('.tc-isort').forEach((th) => th.addEventListener('click', () => {
+    const s = _tcState.itemSort || { key: 'when', dir: -1 };
+    const key = th.dataset.isort;
+    const textual = key === 'name' || key === 'department' || key === 'title';
+    _tcState.itemSort = s.key === key ? { key, dir: -s.dir } : { key, dir: textual ? 1 : -1 };
+    tcRenderItems();
+  }));
   document.querySelectorAll('.tc-cnt').forEach((b) => b.addEventListener('click', () => {
     const i = Number(b.dataset.i);
     if (_tcState.open.has(i)) _tcState.open.delete(i); else _tcState.open.add(i);
