@@ -276,6 +276,8 @@ async function loadConfig() {
     watchers: cfg.watchers && typeof cfg.watchers === 'object' ? cfg.watchers : {},
     // Допълнителни отдели, добавени от админа (Венци, 09.12.2026: Static Design, Ad Campaigns…)
     extraDepts: Array.isArray(cfg.extraDepts) ? cfg.extraDepts.filter((d) => typeof d === 'string' && d.trim()) : [],
+    // Кой освен пълния админ вижда таб „Анализ“ (Венци, 31.12.2026)
+    analysisAccess: Array.isArray(cfg.analysisAccess) ? cfg.analysisAccess.map(Number).filter(Boolean) : [],
   };
 }
 
@@ -288,7 +290,7 @@ async function saveConfig(cfg) {
   await execute(
     `INSERT INTO settings (key, value, updated_at) VALUES ($1, $2, NOW())
      ON CONFLICT (key) DO UPDATE SET value = $2, updated_at = NOW()`,
-    [CONFIG_KEY, JSON.stringify({ deptMap: cfg.deptMap, hidden: cfg.hidden, targets: cfg.targets, watchers: cfg.watchers, extraDepts: cfg.extraDepts })]
+    [CONFIG_KEY, JSON.stringify({ deptMap: cfg.deptMap, hidden: cfg.hidden, targets: cfg.targets, watchers: cfg.watchers, extraDepts: cfg.extraDepts, analysisAccess: cfg.analysisAccess })]
   );
 }
 
@@ -432,6 +434,15 @@ async function clientMatcher() {
   };
 }
 
+// Вид на задачата за „Анализ“: пост (карта „Статични постове“ / „Статичен пост“),
+// видео (заглавие с „Видео N“ или КП карта с разписани видеа) или друга задача.
+function kindOf(row) {
+  const t = String(row.title || '');
+  if (/статич/i.test(t)) return 'post';
+  if (/(^|[^\p{L}])(видео|video)\s*\d/iu.test(t) || (row.videos && isPlanTitle(t))) return 'video';
+  return 'task';
+}
+
 // Колко „видеа“ носи една отметка (вариант А, Венци 09.12.2026): видеото е 1 за всеки
 // отдел; ако N души от ЕДИН отдел са го отбелязали, всеки получава 1/N. КП карта =
 // толкова видеа, колкото са разписани в нея (и те се делят, ако са двама криейтъри).
@@ -453,9 +464,14 @@ router.get('/report', requireAuth, async (req, res) => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) {
       return res.status(400).json({ error: 'from/to параметри са задължителни (YYYY-MM-DD)' });
     }
-    const seeAll = req.user.role === 'admin' || req.user.role === 'mini_admin';
     const meId = req.user.userId;
     const [cfg, positions] = await Promise.all([loadConfig(), userPositions()]);
+    // Таб „Анализ“ (Венци, 31.12.2026): пълен админ + поименно пуснатите от ⚙ Настройки → Хора.
+    // С ?scope=analysis те виждат всички хора, независимо от ролята си.
+    const canAnalyze = req.user.role === 'admin' || cfg.analysisAccess.includes(meId);
+    const analysis = req.query.scope === 'analysis';
+    if (analysis && !canAnalyze) return res.status(403).json({ error: 'Нямаш достъп до „Анализ“.' });
+    const seeAll = analysis || req.user.role === 'admin' || req.user.role === 'mini_admin';
     const watched = seeAll ? [] : (cfg.watchers[meId] || []).filter((d) => allDepts(cfg).includes(d));
     // $3 = NULL → всички (после се филтрира по отдел); иначе само редовете на логнатия човек.
     const onlyUser = seeAll || watched.length ? null : meId;
@@ -508,7 +524,7 @@ router.get('/report', requireAuth, async (req, res) => {
       if (others.length) b.team_count += 1;
       byUser.set(r.user_id, b);
       return Object.assign({ user_id: r.user_id, task: root(i), videos: r.videos || null, credit: round1(credit),
-        client: clientOf(r.title), title: r.title, url: r.url, occurred_at: r.occurred_at, others }, me);
+        client: clientOf(r.title), kind: kindOf(r), title: r.title, url: r.url, occurred_at: r.occurred_at, others }, me);
     });
     byUser.forEach((b) => { b.credit = round1(b.credit); });
 
@@ -546,7 +562,7 @@ router.get('/report', requireAuth, async (req, res) => {
     }).sort((a, b) => (b.target ? b.done / b.target : 0) - (a.target ? a.done / a.target : 0));
 
     res.json({
-      from, to, mine: !seeAll && !watched.length, watched,
+      from, to, mine: !seeAll && !watched.length, watched, can_analyze: canAnalyze,
       month: { from: monthFrom, to, work_days: workDays, goals },
       departments: seeAll ? allDepts(cfg) : watched,
       byUser: [...byUser.values()].sort((a, b) => b.credit - a.credit || a.name.localeCompare(b.name, 'bg')),
@@ -582,6 +598,7 @@ router.get('/settings', requireAuth, requireAdmin, async (req, res) => {
         hidden: cfg.hidden.includes(p.user_id),
         target: Number(cfg.targets[p.user_id]) || 0,
         watches: (cfg.watchers[p.user_id] || []).filter((d) => allDepts(cfg).includes(d)),
+        analysis: cfg.analysisAccess.includes(p.user_id),
         total: countOf.get(p.user_id) || 0,
       }))
       .sort((a, b) => (b.active - a.active) || a.name.localeCompare(b.name, 'bg'));
@@ -676,6 +693,14 @@ router.put('/settings/people/:userId', requireAuth, requireAdmin, async (req, re
       const cfg = await loadConfig();
       const list = (Array.isArray(body.watches) ? body.watches : []).filter((d) => allDepts(cfg).includes(d));
       if (list.length) cfg.watchers[userId] = [...new Set(list)]; else delete cfg.watchers[userId];
+      await saveConfig(cfg);
+    }
+
+    if (Object.prototype.hasOwnProperty.call(body, 'analysis')) {
+      const cfg = await loadConfig();
+      const set = new Set(cfg.analysisAccess);
+      if (body.analysis) set.add(userId); else set.delete(userId);
+      cfg.analysisAccess = [...set];
       await saveConfig(cfg);
     }
 
@@ -800,5 +825,6 @@ module.exports = router;
 module.exports.countPlanVideos = countPlanVideos;
 module.exports.isStaticTitle = isStaticTitle;
 module.exports.clientMatcher = clientMatcher;
+module.exports.kindOf = kindOf;
 module.exports.absentWorkDays = absentWorkDays;
 module.exports.workDaysBetween = workDaysBetween;

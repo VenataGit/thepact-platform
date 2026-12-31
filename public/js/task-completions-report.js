@@ -72,6 +72,7 @@ async function renderTaskCompletionsReport(el) {
           <span>—</span>
           <input type="date" id="tcTo" value="${_tcState.to}">
           <button class="tr-apply" id="tcApply">Покажи</button>
+          <span id="tcTabs"></span>
           ${tcIsFullAdmin() ? '<a class="tr-csv" href="#/task-completions/settings" style="text-decoration:none" title="Цели, отсъствия, наблюдатели, капацитет, позиции → отдел (само за админ)">⚙ Настройки</a>' : ''}
         </div>
       </div>
@@ -117,6 +118,8 @@ function tcRenderAll() {
     document.getElementById('tcByUserBox').style.display = d.mine ? 'none' : '';
     document.getElementById('tcH2').textContent = '✓ ' + (d.mine ? 'Моите готови задачи' : 'Готови задачи') +
       (d.watched && d.watched.length ? ' — ' + d.watched.join(', ') : '');
+    document.getElementById('tcTabs').innerHTML = d.can_analyze
+      ? '<a class="tr-csv" href="#/task-completions/analysis" style="text-decoration:none" title="Вътрешен разбор по човек и по клиент">📊 Анализ</a>' : '';
   }
   tcRenderDeptFilter();
   tcRenderTiles();
@@ -498,14 +501,16 @@ async function renderTcSettings(el) {
     '<div class="tr-box"><h3>Хора</h3>' +
     '<p class="tr-dim">Позицията е същата като в Настройки → Екип и роли — смяната тук я сменя и там. ' +
       '„Цел / месец“ е в самостоятелни видеа: видео, отбелязано от двама души от един отдел, носи по ½ на всеки. ' +
-      '„Наблюдава“ — човекът вижда в „Готови задачи“ всички хора от отметнатите отдели (готови задачи, класация, месечна цел), не само себе си.</p>' +
-    '<table class="admin-table tr-table"><thead><tr><th>Човек</th><th>Позиция</th><th>Отдел</th><th>Отметки</th><th title="Колко видеа трябва да прави на месец (празно = без цел)">Цел / месец</th><th>Наблюдава отдел</th><th>В отчета</th></tr></thead><tbody>' +
+      '„Наблюдава“ — човекът вижда в „Готови задачи“ всички хора от отметнатите отдели (готови задачи, класация, месечна цел), не само себе си. ' +
+      '„Анализ“ — вижда таб „📊 Анализ“ (всички хора, разбивка по клиент). Пълният админ го вижда винаги.</p>' +
+    '<table class="admin-table tr-table"><thead><tr><th>Човек</th><th>Позиция</th><th>Отдел</th><th>Отметки</th><th title="Колко видеа трябва да прави на месец (празно = без цел)">Цел / месец</th><th>Наблюдава отдел</th><th title="Вижда таб „📊 Анализ“ — разбора на всички хора по клиент">Анализ</th><th>В отчета</th></tr></thead><tbody>' +
     s.people.map((p) => '<tr' + (p.active ? '' : ' class="tc-inactive"') + '><td>' + esc(p.name) + (p.active ? '' : ' <span class="tr-dim">(неактивен)</span>') + '</td>' +
       '<td><select class="tc-sel" data-person="' + p.user_id + '">' + posOpts(p.position_id) + '</select></td>' +
       '<td class="tr-dim">' + esc(p.department) + '</td><td>' + p.total + '</td>' +
       '<td><input type="number" min="0" max="10000" step="1" style="width:70px" data-target="' + p.user_id + '" value="' + (p.target || '') + '" placeholder="—"></td>' +
       '<td style="white-space:nowrap">' + s.departments.map((d) => '<label style="margin-right:8px;font-size:12px"><input type="checkbox" data-watch="' + p.user_id + '" value="' + esc(d) + '"' +
         ((p.watches || []).includes(d) ? ' checked' : '') + '> ' + esc(d) + '</label>').join('') + '</td>' +
+      '<td><input type="checkbox" data-analysis="' + p.user_id + '"' + (p.analysis ? ' checked' : '') + '></td>' +
       '<td><input type="checkbox" data-show="' + p.user_id + '"' + (p.hidden ? '' : ' checked') + '></td></tr>').join('') +
     '</tbody></table></div>' +
 
@@ -591,6 +596,8 @@ async function renderTcSettings(el) {
     const watches = [...body.querySelectorAll('[data-watch="' + uid + '"]')].filter((x) => x.checked).map((x) => x.value);
     saved(() => tcApi('PUT', '/api/task-completions/settings/people/' + uid, { watches }));
   }));
+  body.querySelectorAll('[data-analysis]').forEach((cb) => cb.addEventListener('change', () => saved(() =>
+    tcApi('PUT', '/api/task-completions/settings/people/' + cb.dataset.analysis, { analysis: cb.checked }))));
   body.querySelectorAll('[data-show]').forEach((cb) => cb.addEventListener('change', () => saved(() =>
     tcApi('PUT', '/api/task-completions/settings/people/' + cb.dataset.show, { hidden: !cb.checked }))));
   document.getElementById('tcAbsFrom').addEventListener('change', (e) => {
@@ -609,4 +616,126 @@ async function renderTcSettings(el) {
     if (!confirm('Да изтрия ли това отсъствие?')) return;
     saved(() => tcApi('DELETE', '/api/task-completions/settings/absences/' + b.dataset.absDel));
   }));
+}
+
+
+// ==================== 📊 АНАЛИЗ ====================
+// Вътрешен разбор (Венци, 31.12.2026): всеки човек за периода и колко видеа / постове /
+// задачи е направил за всеки клиент. Само пълен админ + поименно пуснатите (⚙ Настройки →
+// Хора → „Анализ“); сървърът също го пази (?scope=analysis → 403 без достъп).
+// Числата са със същото броене като отчета: КП/статични карти = толкова, колкото видеа/поста
+// има вътре; N души от един отдел по една задача → по 1/N.
+
+const TC_KINDS = [['video', 'Видеа'], ['post', 'Постове'], ['task', 'Задачи']];
+const tcR1 = (x) => Math.round(x * 10) / 10;
+
+async function renderTcAnalysis(el) {
+  el.className = 'flush-top full-width';
+  if (!_tcState.from) Object.assign(_tcState, tcPreset('month'));
+  el.innerHTML = `
+    <div class="home-content-box home-content-box--wide tr-page tc-page">
+      <div class="tr-head">
+        <h2>📊 Анализ</h2>
+        <div class="tr-presets">
+          <button class="tc-preset" data-p="today">Днес</button>
+          <button class="tc-preset" data-p="week">Тази седмица</button>
+          <button class="tc-preset" data-p="month">Този месец</button>
+          <button class="tc-preset" data-p="lastmonth">Миналия месец</button>
+          <button class="tc-preset" data-p="30">30 дни</button>
+        </div>
+        <div class="tr-range">
+          <input type="date" id="tcFrom" value="${_tcState.from}">
+          <span>—</span>
+          <input type="date" id="tcTo" value="${_tcState.to}">
+          <button class="tr-apply" id="tcApply">Покажи</button>
+          <a class="tr-csv" href="#/task-completions" style="text-decoration:none">← Към отчета</a>
+        </div>
+      </div>
+      <p class="tr-dim" style="margin:0 0 12px">Вътрешен разбор — виждаш го само ти и хората с отметка „Анализ“ в ⚙ Настройки → Хора.
+        Видео = карта „… Видео N“ или КП с разписани видеа; пост = карта със статични постове (брои се всеки пост); задача = всичко останало.
+        При човек: двама души от един отдел по една задача → по ½. При клиент: всяка задача се брои веднъж, без значение колко души/отдела са по нея.</p>
+      <div id="tcAn"><div class="tr-empty">Зареждам…</div></div>
+    </div>`;
+  el.querySelectorAll('.tc-preset').forEach((b) => b.addEventListener('click', () => {
+    Object.assign(_tcState, tcPreset(b.dataset.p));
+    renderTcAnalysis(el);
+  }));
+  document.getElementById('tcApply').addEventListener('click', () => {
+    _tcState.from = document.getElementById('tcFrom').value || _tcState.from;
+    _tcState.to = document.getElementById('tcTo').value || _tcState.to;
+    renderTcAnalysis(el);
+  });
+
+  const host = document.getElementById('tcAn');
+  const r = await fetch('/api/task-completions/report?scope=analysis&from=' + _tcState.from + '&to=' + _tcState.to);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) { host.innerHTML = '<div class="tr-empty">' + esc(data.error || 'Грешка') + '</div>'; return; }
+  host.innerHTML = tcAnalysisHtml(data);
+}
+
+function tcAnalysisHtml(data) {
+  const items = data.items || [];
+  if (!items.length) return '<div class="tr-empty">Няма отбелязани задачи за периода.</div>';
+  const goals = new Map(((data.month && data.month.goals) || []).map((g) => [g.user_id, g]));
+  const zero = () => ({ video: 0, post: 0, task: 0 });
+  const total = (o) => tcR1(o.video + o.post + o.task);
+  const cells = (o) => TC_KINDS.map(([k]) => '<td>' + (o[k] ? tcR1(o[k]) : '<span class="tr-dim">—</span>') + '</td>').join('') + '<td><b>' + total(o) + '</b></td>';
+  const head = (first) => '<thead><tr>' + first + TC_KINDS.map(([, l]) => '<th>' + l + '</th>').join('') + '<th>Общо</th>';
+
+  // --- по клиент: всяка задача веднъж (група task), с нейния брой видеа/постове ---
+  const tasks = new Map();
+  items.forEach((it, i) => {
+    const k = it.task != null ? it.task : 'i' + i;
+    const t = tasks.get(k) || { client: it.client || '(без клиент)', kind: it.kind || 'task', n: 0, people: new Set() };
+    t.n = Math.max(t.n, it.videos || 1);
+    t.people.add(it.name);
+    tasks.set(k, t);
+  });
+  const byClient = new Map();
+  tasks.forEach((t) => {
+    const c = byClient.get(t.client) || Object.assign(zero(), { people: new Set() });
+    c[t.kind] += t.n;
+    t.people.forEach((p) => c.people.add(p));
+    byClient.set(t.client, c);
+  });
+  const grand = zero();
+  byClient.forEach((c) => TC_KINDS.forEach(([k]) => { grand[k] += c[k]; }));
+  const clientRows = [...byClient.entries()].sort((a, b) => total(b[1]) - total(a[1]) || a[0].localeCompare(b[0], 'bg'));
+
+  // --- по човек: с деленето 1/N, и разбивка по клиент ---
+  const byPerson = new Map();
+  items.forEach((it) => {
+    const p = byPerson.get(it.user_id) || Object.assign(zero(), { name: it.name, department: it.department, position: it.position, clients: new Map() });
+    const kind = it.kind || 'task';
+    p[kind] += it.credit || 0;
+    const c = p.clients.get(it.client || '(без клиент)') || zero();
+    c[kind] += it.credit || 0;
+    p.clients.set(it.client || '(без клиент)', c);
+    byPerson.set(it.user_id, p);
+  });
+  const people = [...byPerson.entries()].sort((a, b) => total(b[1]) - total(a[1]) || a[1].name.localeCompare(b[1].name, 'bg'));
+
+  const tiles = [['Видеа', grand.video], ['Постове', grand.post], ['Задачи', grand.task], ['Клиенти', byClient.size], ['Хора', byPerson.size]]
+    .map((x) => '<div class="tr-tile"><div class="tr-tile__num">' + tcR1(x[1]) + '</div><div class="tr-tile__label">' + x[0] + ' за периода</div></div>').join('');
+
+  return '<div class="tr-tiles">' + tiles + '</div>' +
+    '<div class="tr-box"><h3>Общо по клиенти</h3>' +
+    '<table class="admin-table tr-table">' + head('<th>Клиент</th>') + '<th>Кой е работил</th></tr></thead><tbody>' +
+    clientRows.map(([name, c]) => '<tr><td><b>' + esc(name) + '</b></td>' + cells(c) +
+      '<td class="tr-dim">' + [...c.people].sort((a, b) => a.localeCompare(b, 'bg')).map(esc).join(', ') + '</td></tr>').join('') +
+    '<tr><td><b>Общо</b></td>' + cells(grand) + '<td></td></tr></tbody></table></div>' +
+
+    '<div class="tr-box"><h3>По човек</h3><p class="tr-dim" style="margin-top:0">Цъкни човек, за да видиш разбивката му по клиенти.</p>' +
+    people.map(([uid, p]) => {
+      const g = goals.get(uid);
+      const goal = g ? ' · месечна цел ' + g.done + ' / ' + g.target + ' (' + tcPct(g) + '%)' : '';
+      const clients = [...p.clients.entries()].sort((a, b) => total(b[1]) - total(a[1]) || a[0].localeCompare(b[0], 'bg'));
+      return '<details class="tc-an-person" style="margin:6px 0;border:1px solid rgba(255,255,255,.08);border-radius:8px;padding:8px 12px">' +
+        '<summary style="cursor:pointer"><b>' + esc(p.name) + '</b> <span class="tr-dim">' + esc(p.position || '') + ' · ' + esc(p.department || '') + '</span> — ' +
+          TC_KINDS.map(([k, l]) => l.toLowerCase() + ' <b>' + tcR1(p[k]) + '</b>').join(', ') + ' · общо <b>' + total(p) + '</b>' +
+          ' · ' + clients.length + ' клиента' + '<span class="tr-dim">' + goal + '</span></summary>' +
+        '<table class="admin-table tr-table" style="margin-top:8px">' + head('<th>Клиент</th>') + '</tr></thead><tbody>' +
+        clients.map(([name, c]) => '<tr><td>' + esc(name) + '</td>' + cells(c) + '</tr>').join('') +
+        '</tbody></table></details>';
+    }).join('') + '</div>';
 }
