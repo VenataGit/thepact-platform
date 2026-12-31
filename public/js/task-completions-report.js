@@ -15,7 +15,7 @@
 // закачена към Pre-Production / Production / Post-Production / Project Management
 // в ⚙ Настройки на тази страница (само за пълен админ).
 
-let _tcState = { from: null, to: null, person: null, dept: null, data: null, open: new Set() };
+let _tcState = { from: null, to: null, person: null, dept: null, client: null, data: null, open: new Set() };
 
 function tcDateStr(d) {
   const p = (n) => String(n).padStart(2, '0');
@@ -140,11 +140,37 @@ function tcVisible(row) {
   return true;
 }
 
+// Филтър по клиент (Венци, 31.12.2026: „да филтрирам видеата на всеки човек по клиент“).
+// Клиентът идва от сървъра (по заглавието на картата, сверено с Активни клиенти).
+function tcItemVisible(it) {
+  return tcVisible(it) && (!_tcState.client || it.client === _tcState.client);
+}
+
+function tcClientSelect() {
+  const counts = new Map();
+  ((_tcState.data && _tcState.data.items) || []).filter(tcVisible).forEach((it) => {
+    const c = it.client || '(без клиент)';
+    counts.set(c, (counts.get(c) || 0) + (it.videos || 1));
+  });
+  if (_tcState.client && !counts.has(_tcState.client)) counts.set(_tcState.client, 0);
+  const list = [...counts.keys()].sort((a, b) => a.localeCompare(b, 'bg'));
+  return '<select id="tcClient" class="tc-sel" style="margin-left:8px" title="Покажи само задачите за един клиент">' +
+    '<option value="">Всички клиенти</option>' +
+    list.map((c) => '<option value="' + esc(c) + '"' + (_tcState.client === c ? ' selected' : '') + '>' + esc(c) + ' (' + counts.get(c) + ')</option>').join('') +
+    '</select>';
+}
+
 function tcRenderDeptFilter() {
   const host = document.getElementById('tcDeptFilter');
-  if (!_tcState.data || _tcState.data.mine) { host.innerHTML = ''; return; }
-  host.innerHTML = '<button class="tc-dept cr-tab tr-preset' + (!_tcState.dept ? ' active' : '') + '" data-d="">Всички отдели</button>' +
-    tcDepartments().map((d) => '<button class="tc-dept cr-tab tr-preset' + (_tcState.dept === d ? ' active' : '') + '" data-d="' + esc(d) + '">' + esc(d) + '</button>').join('');
+  if (!_tcState.data) { host.innerHTML = ''; return; }
+  host.innerHTML = (_tcState.data.mine ? '' : '<button class="tc-dept cr-tab tr-preset' + (!_tcState.dept ? ' active' : '') + '" data-d="">Всички отдели</button>' +
+    tcDepartments().map((d) => '<button class="tc-dept cr-tab tr-preset' + (_tcState.dept === d ? ' active' : '') + '" data-d="' + esc(d) + '">' + esc(d) + '</button>').join('')) +
+    tcClientSelect();
+  document.getElementById('tcClient').addEventListener('change', (e) => {
+    _tcState.client = e.target.value || null;
+    _tcState.open.clear();
+    tcRenderAll();
+  });
   host.querySelectorAll('.tc-dept').forEach((b) => b.addEventListener('click', () => {
     _tcState.dept = b.dataset.d || null;
     _tcState.person = null; // смяна на отдел изчиства филтъра по конкретен човек
@@ -157,7 +183,7 @@ function tcRenderTiles() {
   const data = _tcState.data;
   const host = document.getElementById('tcTiles');
   if (!data) { host.innerHTML = ''; return; }
-  const items = (data.items || []).filter(tcVisible);
+  const items = (data.items || []).filter(tcItemVisible);
   // уникални задачи — една задача, отбелязана от няколко души/отдела, се брои веднъж
   // КП карта (контент план) се брои като толкова задачи, колкото видеа има разписани в нея
   const byTask = new Map();
@@ -176,8 +202,23 @@ function tcRenderTiles() {
   ).map((x) => '<div class="tr-tile"><div class="tr-tile__num">' + x[1] + '</div><div class="tr-tile__label">' + x[0] + '</div></div>').join('');
 }
 
+function tcByUserFor(items) {
+  const m = new Map();
+  items.filter(tcItemVisible).forEach((it) => {
+    const b = m.get(it.user_id) || { user_id: it.user_id, name: it.name, position: it.position, department: it.department, count: 0, credit: 0, team_count: 0 };
+    b.count += it.videos || 1;
+    b.credit = Math.round((b.credit + (it.credit || 0)) * 10) / 10;
+    if ((it.others || []).length) b.team_count += 1;
+    m.set(it.user_id, b);
+  });
+  return [...m.values()];
+}
+
 function tcFilterChips() {
   let html = '';
+  if (_tcState.client) {
+    html += ' <span class="tr-filterchip">' + esc(_tcState.client) + ' <a href="#" class="tc-clear-client" title="Махни филтъра по клиент">✕</a></span>';
+  }
   if (_tcState.dept) {
     html += ' <span class="tr-filterchip">' + esc(_tcState.dept) + ' <a href="#" class="tc-clear-dept" title="Махни филтъра по отдел">✕</a></span>';
   }
@@ -268,7 +309,8 @@ function tcTh(key, label, title) {
 function tcRenderByUser() {
   const data = _tcState.data;
   // + хората с месечна цел, които още нямат отметки за периода (иначе биха изчезнали)
-  const all = ((data && data.byUser) || []).slice();
+  // при избран клиент класацията се смята наново само от неговите задачи
+  const all = _tcState.client ? tcByUserFor((data && data.items) || []) : ((data && data.byUser) || []).slice();
   ((data && data.month && data.month.goals) || []).forEach((g) => {
     if (!all.some((u) => u.user_id === g.user_id)) {
       all.push({ user_id: g.user_id, name: g.name, position: '', department: g.department, count: 0, credit: 0, team_count: 0 });
@@ -314,7 +356,7 @@ function tcRenderByUser() {
 function tcRenderItems() {
   const data = _tcState.data;
   const all = (data && data.items) || [];
-  const items = all.filter((it) => tcVisible(it) && (!_tcState.person || it.user_id === _tcState.person));
+  const items = all.filter((it) => tcItemVisible(it) && (!_tcState.person || it.user_id === _tcState.person));
   document.getElementById('tcItemsTitle').innerHTML = 'Готови задачи (' + items.length + ')' + tcFilterChips();
 
   let html = '<table class="admin-table tr-table"><thead><tr><th>Кога</th><th>Човек</th><th>Отдел</th><th>Задача</th><th title="Кой още от същия отдел е цъкнал „✓ Готово&quot; по същата задача">👥</th></tr></thead><tbody>';
@@ -355,6 +397,10 @@ function tcRenderItems() {
   document.querySelectorAll('.tc-clear-filter')
     .forEach((a) => a.addEventListener('click', (ev) => {
       ev.preventDefault(); _tcState.person = null; tcRenderByUser(); tcRenderItems();
+    }));
+  document.querySelectorAll('.tc-clear-client')
+    .forEach((a) => a.addEventListener('click', (ev) => {
+      ev.preventDefault(); _tcState.client = null; tcRenderAll();
     }));
   document.querySelectorAll('.tc-clear-dept')
     .forEach((a) => a.addEventListener('click', (ev) => {

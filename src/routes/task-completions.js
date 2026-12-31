@@ -403,6 +403,35 @@ async function sameDeptOthers(rows, hidden, person) {
   });
 }
 
+// Клиентът на задачата — за филтъра по клиент (Венци, 31.12.2026). Картите нямат поле
+// „клиент“ (всички са в Video Production), затова се взима от заглавието: първо се
+// търси име/друго изписване от „Активни клиенти“ в началото му („Fornetti КП-11 - …“,
+// „Sirvis - КП-2“, „Privé“/„Prive“), иначе — текстът преди „КП“ или първото „ - “.
+function clientKey(t) {
+  return String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
+}
+
+async function clientMatcher() {
+  const list = await query(
+    "SELECT name, aliases FROM active_clients WHERE deleted_at IS NULL"
+  ).catch(() => []);
+  const names = [];
+  list.forEach((c) => {
+    [c.name].concat(String(c.aliases || '').split(/[,;\n]/)).forEach((a) => {
+      const k = clientKey(a);
+      if (k.length >= 2) names.push({ k, name: c.name });
+    });
+  });
+  names.sort((a, b) => b.k.length - a.k.length); // най-дългото съвпадение печели
+  return (title) => {
+    const t = clientKey(title);
+    const hit = names.find((n) => t.startsWith(n.k) && !/[\p{L}\d]/u.test(t.charAt(n.k.length)));
+    if (hit) return hit.name;
+    const guess = String(title || '').split(/\s*[-–—]?\s*КП[-\s]?\d|\s+[-–—]\s+/i)[0].trim();
+    return guess || '(без клиент)';
+  };
+}
+
 // Колко „видеа“ носи една отметка (вариант А, Венци 09.12.2026): видеото е 1 за всеки
 // отдел; ако N души от ЕДИН отдел са го отбелязали, всеки получава 1/N. КП карта =
 // толкова видеа, колкото са разписани в нея (и те се делят, ако са двама криейтъри).
@@ -452,6 +481,7 @@ router.get('/report', requireAuth, async (req, res) => {
     const canSee = (userId) => !hidden.has(userId)
       && (seeAll || userId === meId || watched.includes(person(userId).department));
     const items = rows.filter((r) => canSee(r.user_id));
+    const clientOf = await clientMatcher();
     const othersOf = await sameDeptOthers(items, hidden, person);
 
     // Една и съща задача, цъкната от няколко души (или от няколко отдела) = ЕДНА
@@ -478,7 +508,7 @@ router.get('/report', requireAuth, async (req, res) => {
       if (others.length) b.team_count += 1;
       byUser.set(r.user_id, b);
       return Object.assign({ user_id: r.user_id, task: root(i), videos: r.videos || null, credit: round1(credit),
-        title: r.title, url: r.url, occurred_at: r.occurred_at, others }, me);
+        client: clientOf(r.title), title: r.title, url: r.url, occurred_at: r.occurred_at, others }, me);
     });
     byUser.forEach((b) => { b.credit = round1(b.credit); });
 
@@ -769,5 +799,6 @@ router.delete('/settings/absences/:id', requireAuth, requireAdmin, async (req, r
 module.exports = router;
 module.exports.countPlanVideos = countPlanVideos;
 module.exports.isStaticTitle = isStaticTitle;
+module.exports.clientMatcher = clientMatcher;
 module.exports.absentWorkDays = absentWorkDays;
 module.exports.workDaysBetween = workDaysBetween;
